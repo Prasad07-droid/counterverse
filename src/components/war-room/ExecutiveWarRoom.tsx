@@ -20,6 +20,7 @@ import { OEMProfile, IncidentData, AppMode } from '../../types';
 import { SupplyChainFlow } from './SupplyChainFlow';
 import { DecisionModeView } from './DecisionModeView';
 import { AnalystModeView } from './AnalystModeView';
+import { OperationalSimulationPanel } from './OperationalSimulationPanel';
 import {
   PREDEFINED_SAMPLES,
   STRESS_VECTORS,
@@ -35,6 +36,7 @@ interface ExecutiveWarRoomProps {
   selectedOEM: OEMProfile;
   onAnalysisComplete?: (result: any) => void;
   latestAnalysisResult?: any;
+  onOperationalSimComplete?: (result: any) => void;
   appMode?: AppMode;
   onToggleMode?: (mode: AppMode) => void;
 }
@@ -43,6 +45,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
   selectedOEM,
   onAnalysisComplete,
   latestAnalysisResult,
+  onOperationalSimComplete,
   appMode = 'decision',
   onToggleMode,
 }) => {
@@ -69,9 +72,10 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
   const [reportUrl, setReportUrl] = useState<string | null>(null);
   const [isGeneratingReport, setIsGeneratingReport] = useState<boolean>(false);
 
-  // Real-Time Web Scraper State
+  // Real-Time Web Scraper State (never pre-populated with synthetic mock headlines)
   const [isScraping, setIsScraping] = useState<boolean>(false);
-  const [scrapedFeed, setScrapedFeed] = useState<ScrapedNewsArticle[]>(LIVE_SCRAPED_NEWS);
+  const [scrapedFeed, setScrapedFeed] = useState<ScrapedNewsArticle[]>([]);
+  const [selectedArticleContext, setSelectedArticleContext] = useState<Record<string, any> | null>(null);
   const [showScrapedDrawer, setShowScrapedDrawer] = useState<boolean>(false);
   const [scrapeNotification, setScrapeNotification] = useState<string | null>(null);
 
@@ -95,20 +99,32 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
 
   const handleScrapeLiveWeb = async () => {
     setIsScraping(true);
-    setScrapeNotification('Scraping live global supply chain & semiconductor feeds via Google News RSS & GDELT 2.0...');
+    setScrapeNotification('Fetching and verifying live articles from Google News RSS & GDELT 2.0...');
     try {
       const res = await getLiveScrapedNews(6);
-      if (res && res.articles && res.articles.length > 0) {
+      if (res && Array.isArray(res.articles) && res.articles.length > 0) {
         setScrapedFeed(res.articles);
         setShowScrapedDrawer(true);
-        setScrapeNotification(`✅ ${res.articles.length} Live intelligence articles extracted (${res.scrape_timestamp_utc || 'Real-Time'})`);
+        const modeLabel =
+          res.feed_mode === 'cached_verified'
+            ? 'Cached Verified (<= 365d)'
+            : res.feed_mode === 'live_rss_metadata_validated'
+            ? 'RSS Metadata & Date Validated (Original URLs Unresolved)'
+            : 'Verified Live';
+        setScrapeNotification(
+          `${res.articles.length} ${modeLabel} articles retrieved (${res.scrape_timestamp_utc || 'UTC'})`
+        );
       } else {
+        setScrapedFeed([]);
         setShowScrapedDrawer(true);
-        setScrapeNotification('✅ 5 Verified intelligence articles loaded from cache');
+        setScrapeNotification(
+          res?.message || 'No verified live news articles are currently available. Please retry later.'
+        );
       }
     } catch {
+      setScrapedFeed([]);
       setShowScrapedDrawer(true);
-      setScrapeNotification('⚠️ Notice: Loaded verified live intelligence articles');
+      setScrapeNotification('No verified live news articles are currently available. Please retry later.');
     } finally {
       setIsScraping(false);
     }
@@ -116,38 +132,61 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
 
   const handleAutoExtractTopNews = async () => {
     setIsScraping(true);
-    setScrapeNotification('Auto-scraping web & selecting highest disruption threat...');
+    setScrapeNotification('Fetching verified live articles and selecting top candidate...');
 
-    let currentFeed = scrapedFeed;
+    let currentFeed: ScrapedNewsArticle[] = [];
     try {
       const res = await getLiveScrapedNews(6);
-      if (res && res.articles && res.articles.length > 0) {
+      if (res && Array.isArray(res.articles) && res.articles.length > 0) {
         currentFeed = res.articles;
         setScrapedFeed(res.articles);
+      } else {
+        setScrapedFeed([]);
       }
     } catch {
-      // Keep existing feed
+      setScrapedFeed([]);
     }
 
     const top = currentFeed[0];
-    const headline = top ? top.title : incidentText;
+    if (!top) {
+      setIsScraping(false);
+      setShowScrapedDrawer(true);
+      setScrapeNotification('No verified live news articles are currently available. Please retry later.');
+      return;
+    }
+
+    const headline = top.title;
+    const articleCtx = {
+      title: top.title,
+      article_snippet: top.article_snippet || '',
+      publisher: top.publisher || top.source,
+      published_at: top.published_at || null,
+      original_url: top.original_url || top.url || null,
+      original_url_resolved: (top as any).original_url_resolved,
+      trusted_provenance_id: (top as any).trusted_provenance_id || null,
+    };
 
     if (isLiveApiConfigured()) {
       try {
-        const signalRes = await postSignal(headline, 'fast');
+        const signalRes = await postSignal(headline, 'fast', articleCtx, articleCtx.trusted_provenance_id);
         if (signalRes && signalRes.signal) {
-          const simRes = await postSimulate(signalRes.signal);
+          const simRes = await postSimulate(signalRes.signal, {
+            company: selectedOEM.name,
+            trusted_provenance_id: signalRes.trusted_provenance_id || articleCtx.trusted_provenance_id,
+          });
           if (simRes) {
             setIsScraping(false);
             setIncidentText(headline);
-            if (top) setActiveVector(top.vector);
-            setScrapeNotification(`⚡ Live Ingested: "${headline.slice(0, 55)}..."`);
+            setSelectedArticleContext(articleCtx);
+            setActiveVector(top.vector);
+            setScrapeNotification(`Verified Ingested: "${headline.slice(0, 55)}..."`);
             setApiMode('Live API');
             setHasAnalyzed(true);
 
             setIsAnalyzing(false);
             setAnalysisStatus('success');
-            setStatusMessage(`Live API propagation complete: Risk ${(simRes.risk_score * 100).toFixed(1)}% (${simRes.risk_label}), Directive: ${simRes.csco_directive}.`);
+            const stateTag = simRes.risk_state_label ? ` [${simRes.risk_state_label}]` : '';
+            setStatusMessage(`Live API propagation complete${stateTag}: Risk ${(simRes.risk_score * 100).toFixed(1)}% (${simRes.risk_label}), Directive: ${simRes.csco_directive}.`);
             if (simRes.mc_stats) {
               setP95DropPct(simRes.mc_stats.p95_drop || 41.2);
               setMeanDropPct(simRes.mc_stats.mean_drop || 28.2);
@@ -155,7 +194,8 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
 
             const analysisData = {
               headline,
-              vector: top ? top.vector : activeVector,
+              vector: top.vector,
+              article_context: articleCtx,
               signal: signalRes.signal,
               grounding: signalRes.grounding,
               simulation: simRes,
@@ -169,50 +209,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           }
         }
       } catch {
-        // Fallback to local behavior
+        // Do not fabricate offline results for live scraping
       }
     }
 
-    // Offline / fallback execution
     setIsScraping(false);
-    setIncidentText(headline);
-    if (top) setActiveVector(top.vector);
-    setScrapeNotification(`⚡ Auto-Ingested: "${headline.slice(0, 55)}..."`);
-    setApiMode('Offline demo data');
-    setHasAnalyzed(true);
-
-    const offlineData = {
-      headline,
-      vector: top ? top.vector : activeVector,
-      signal: {
-        choke_point: 'Raw Material Supplier',
-        component: 'Gallium / Germanium',
-        confidence: 0.947,
-        severity_label: 'Severe',
-        severity_score: 0.95,
-        region: 'India'
-      },
-      simulation: {
-        risk_score: 0.65,
-        risk_label: 'High',
-        csco_directive: 'Qualify Dual Source: Reduce single-origin dependency for critical inputs.',
-        mc_stats: { p95_drop: 44.2, mean_drop: 31.8 }
-      },
-      isOffline: true,
-      timestamp: new Date().toISOString()
-    };
-    setActiveAnalysis(offlineData);
-    if (onAnalysisComplete) onAnalysisComplete(offlineData);
-
-    // Trigger automatic causal analysis
-    setIsAnalyzing(true);
-    setTimeout(() => {
-      setIsAnalyzing(false);
-      setAnalysisStatus('success');
-      setStatusMessage('Live web disruption auto-extracted and propagated through causal DAG.');
-      setP95DropPct(44.2);
-      setMeanDropPct(31.8);
-    }, 700);
+    setScrapeNotification('Backend API unavailable for live signal extraction. Please retry when FastAPI is running.');
   };
 
   const handleRunAnalysis = async () => {
@@ -227,15 +229,20 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
 
     if (isLiveApiConfigured()) {
       try {
-        const signalRes = await postSignal(incidentText, 'fast');
+        const provId = selectedArticleContext?.trusted_provenance_id || null;
+        const signalRes = await postSignal(incidentText, 'fast', selectedArticleContext, provId);
         if (signalRes && signalRes.signal) {
-          const simRes = await postSimulate(signalRes.signal);
+          const simRes = await postSimulate(signalRes.signal, {
+            company: selectedOEM.name,
+            trusted_provenance_id: signalRes.trusted_provenance_id || provId,
+          });
           if (simRes) {
             setApiMode('Live API');
             setHasAnalyzed(true);
             setIsAnalyzing(false);
             setAnalysisStatus('success');
-            setStatusMessage(`Live API propagation complete: Risk ${(simRes.risk_score * 100).toFixed(1)}% (${simRes.risk_label}), Directive: ${simRes.csco_directive}.`);
+            const stateTag = simRes.risk_state_label ? ` [${simRes.risk_state_label}]` : '';
+            setStatusMessage(`Live API propagation complete${stateTag}: Risk ${(simRes.risk_score * 100).toFixed(1)}% (${simRes.risk_label}), Directive: ${simRes.csco_directive}.`);
 
             if (simRes.mc_stats) {
               setP95DropPct(simRes.mc_stats.p95_drop || 41.2);
@@ -314,8 +321,20 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
-            <div className="rounded bg-[#ee0000] px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-white uppercase shrink-0 mt-0.5">
-              ACTIVE INCIDENT
+            <div className={`rounded px-2 py-0.5 text-[10px] font-extrabold tracking-wider text-white uppercase shrink-0 mt-0.5 ${
+              activeAnalysis?.simulation?.risk_state === 'suppressed_signal'
+                ? 'bg-[#475569]'
+                : activeAnalysis?.simulation?.risk_state === 'potential_scenario'
+                ? 'bg-[#d97706]'
+                : 'bg-[#ee0000]'
+            }`}>
+              {activeAnalysis?.simulation?.risk_state === 'suppressed_signal'
+                ? 'SUPPRESSED SIGNAL — NO DISRUPTION'
+                : activeAnalysis?.simulation?.risk_state === 'potential_scenario'
+                ? 'POTENTIAL SCENARIO — CONFIRMATION REQUIRED'
+                : hasAnalyzed && activeAnalysis?.simulation?.risk_state === 'confirmed_observed_disruption'
+                ? 'CONFIRMED OBSERVED DISRUPTION'
+                : 'ACTIVE INCIDENT'}
             </div>
             <p className="text-xs sm:text-sm font-medium text-[#f7f7f7] leading-relaxed">
               &ldquo;{incidentText}&rdquo;
@@ -357,6 +376,53 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             </div>
           </div>
         </div>
+        {hasAnalyzed && activeAnalysis?.signal?.claim_grounding && (
+          <div className="mt-2 pt-2 border-t border-[#222222] flex flex-wrap items-center gap-2 text-[10px] font-mono text-[#a5a5a5]">
+            <span className="text-[#888888] uppercase">Grounding:</span>
+            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
+              Polarity: {activeAnalysis.signal.claim_grounding.event_polarity || 'uncertain'}
+            </span>
+            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
+              Occurrence: {activeAnalysis.signal.claim_grounding.occurrence_type || 'unknown'}
+            </span>
+            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#00c8ff]">
+              Scope: {activeAnalysis.signal.claim_grounding.counterverse_scope_relevance || 'Unknown'}
+            </span>
+            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
+              Evidence: {activeAnalysis.simulation?.signal_provenance === 'human_officer_confirmed'
+                ? 'Human-Confirmed'
+                : activeAnalysis.simulation?.signal_provenance === 'server_ingested_rss_gdelt'
+                ? 'RSS/GDELT Metadata Validated (Unconfirmed)'
+                : 'Caller Text (Unverified)'}
+            </span>
+            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
+              {activeAnalysis.signal.claim_grounding.claim_grounding_verified ? 'Claim Grounded' : 'Ungrounded Claims'}
+              {' · '}
+              {activeAnalysis.simulation?.independently_corroborated ? 'Corroborated' : 'Uncorroborated'}
+            </span>
+            {activeAnalysis.signal.propagation_status && (
+              <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f5a623]">
+                Propagation: {activeAnalysis.signal.propagation_status}
+              </span>
+            )}
+            {Array.isArray(activeAnalysis.signal.claim_grounding.unsupported_claims) &&
+              activeAnalysis.signal.claim_grounding.unsupported_claims.length > 0 && (
+                <span className="rounded bg-[#ee0000]/15 border border-[#ee0000]/40 px-1.5 py-0.5 text-[#ff7b7b]">
+                  Unsupported Claims: {activeAnalysis.signal.claim_grounding.unsupported_claims.length}
+                </span>
+              )}
+            {selectedArticleContext && selectedArticleContext.original_url_resolved === false && (
+              <span className="rounded bg-[#f5a623]/15 border border-[#f5a623]/40 px-1.5 py-0.5 text-[#f5a623]">
+                Original Publisher URL Unresolved (RSS Metadata Only)
+              </span>
+            )}
+            {activeAnalysis.signal.claim_grounding.rubric_parameters_are_model_assumptions && (
+              <span className="text-[#777777]">
+                · Severity/Duration/PCaR = CounterVerse Model Assumptions
+              </span>
+            )}
+          </div>
+        )}
       </section>
 
       {/* 2. Decision Ribbon (4 Connected Cards) */}
@@ -437,7 +503,22 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
               )}
             </div>
             <p className="text-[10px] text-[#a5a5a5] mt-1">
-              Frontend estimate: allocated baseline × P95 drop × 2.05 (not the backend PCaR engine)
+              {activeAnalysis?.simulation?.pcar_attribution ? (
+                <>
+                  <strong className="text-[#f7f7f7]">
+                    {activeAnalysis.simulation.pcar_attribution.pcar_attribution_label}
+                  </strong>
+                  {' · '}
+                  Baseline Floor: ₹{activeAnalysis.simulation.pcar_attribution.baseline_pcar_95_crore} Cr
+                  {' · '}
+                  Incremental: ₹{activeAnalysis.simulation.pcar_attribution.incremental_pcar_95_crore} Cr
+                  {activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_eligible
+                    ? ` · Event-Attributable: ₹${activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_95_crore} Cr`
+                    : ' · Event-Attributable PCaR: Not Established'}
+                </>
+              ) : (
+                'Frontend estimate: allocated baseline × P95 drop × 2.05 (not the backend PCaR engine)'
+              )}
             </p>
             <p className="mt-1 text-xs text-[#a5a5a5]">
               95% PCaR · <strong className="text-[#f7f7f7]">{selectedOEM.name}</strong>
@@ -541,48 +622,145 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
                 </div>
               )}
 
-              {/* Expandable Scraped Live Feed Drawer */}
+              {/* Expandable Verified Live Feed Drawer */}
               {showScrapedDrawer && (
-                <div className="mt-3 space-y-2 border-t border-[#1e293b] pt-3 max-h-56 overflow-y-auto pr-1">
+                <div className="mt-3 space-y-2 border-t border-[#1e293b] pt-3 max-h-64 overflow-y-auto pr-1">
                   <div className="flex items-center justify-between text-[10px] text-[#64748b] uppercase font-semibold mb-1">
-                    <span>Scraped Disruption Feed ({scrapedFeed.length} items)</span>
+                    <span>Verified News Feed ({scrapedFeed.length} items)</span>
                     <span className="text-[#38bdf8]">Click any to Ingest</span>
                   </div>
-                  {scrapedFeed.map((art) => (
-                    <div
-                      key={art.id}
-                      onClick={() => {
-                        setIncidentText(art.title);
-                        setActiveVector(art.vector);
-                        setScrapeNotification(`Ingested: "${art.title.slice(0, 45)}..."`);
-                      }}
-                      className={`cursor-pointer rounded border p-2 text-left transition hover:border-[#38bdf8] hover:bg-[#131d33] ${
-                        incidentText === art.title
-                          ? 'border-[#00df8f] bg-[#00df8f]/10'
-                          : 'border-[#1e293b] bg-[#080d17]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10px] mb-1">
-                        <span
-                          className={`font-bold px-1.5 py-0.5 rounded text-[9px] ${
-                            art.severity === 'CRITICAL'
-                              ? 'bg-[#ee0000]/20 text-[#ee0000] border border-[#ee0000]/40'
-                              : art.severity === 'SEVERE'
-                              ? 'bg-[#f5a623]/20 text-[#f5a623] border border-[#f5a623]/40'
-                              : 'bg-[#00c8ff]/20 text-[#00c8ff] border border-[#00c8ff]/40'
+                  {scrapedFeed.length === 0 ? (
+                    <div className="rounded border border-dashed border-[#334155] bg-[#080d17] p-3 text-center text-xs text-[#94a3b8]">
+                      No verified live news articles are currently available. Please retry later.
+                    </div>
+                  ) : (
+                    scrapedFeed.map((art) => {
+                      const pubDisplay = art.published_at
+                        ? new Date(art.published_at).toLocaleString()
+                        : art.pubDate;
+                      const resolvedOrigUrl = art.original_url_resolved ? art.original_article_url : null;
+                      const providerRedirectUrl = art.provider_url || art.url;
+                      const badgeLabel =
+                        art.verification_status === 'cached_verified'
+                          ? 'Source & Date Validated (Cached)'
+                          : 'Source & Date Validated (Live)';
+                      const polarity = art.event_polarity || 'uncertain';
+                      const occurrence = art.occurrence_type || 'unknown';
+                      const eventGeo = art.event_geography || 'Unknown';
+                      const scopeRel = art.counterverse_scope_relevance || art.geographic_relevance || 'Unknown';
+                      const isConfirmedAdverse = polarity === 'adverse' && occurrence === 'observed';
+                      const polarityClass =
+                        polarity === 'adverse'
+                          ? 'bg-[#ee0000]/15 text-[#ee0000] border-[#ee0000]/30'
+                          : polarity === 'mitigating'
+                          ? 'bg-[#00df8f]/15 text-[#00df8f] border-[#00df8f]/30'
+                          : polarity === 'neutral'
+                          ? 'bg-[#64748b]/20 text-[#cbd5e1] border-[#64748b]/40'
+                          : 'bg-[#f5a623]/15 text-[#f5a623] border-[#f5a623]/30';
+                      const safePubDomain =
+                        art.publisher_domain && !art.publisher_domain.includes('news.google.com')
+                          ? art.publisher_domain
+                          : null;
+
+                      return (
+                        <div
+                          key={art.id}
+                          onClick={() => {
+                            setIncidentText(art.title);
+                            setActiveVector(art.vector);
+                            setSelectedArticleContext({
+                              title: art.title,
+                              article_snippet: art.article_snippet || '',
+                              publisher: art.publisher || art.source,
+                              publisher_domain: safePubDomain,
+                              published_at: art.published_at || null,
+                              original_url: resolvedOrigUrl || providerRedirectUrl || null,
+                              event_polarity: polarity,
+                              occurrence_type: occurrence,
+                              event_geography: eventGeo,
+                              counterverse_scope_relevance: scopeRel,
+                            });
+                            setScrapeNotification(`Ingested (${badgeLabel} · ${polarity}/${occurrence}): "${art.title.slice(0, 38)}..."`);
+                          }}
+                          className={`cursor-pointer rounded border p-2.5 text-left transition hover:border-[#38bdf8] hover:bg-[#131d33] space-y-1 ${
+                            incidentText === art.title
+                              ? 'border-[#00df8f] bg-[#00df8f]/10'
+                              : 'border-[#1e293b] bg-[#080d17]'
                           }`}
                         >
-                          {art.severity} · {art.disruptionScore}% SCORE
-                        </span>
-                        <span className="text-[#64748b] text-[9.5px]">
-                          {art.source}
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium text-[#f1f5f9] leading-snug line-clamp-2">
-                        {art.title}
-                      </p>
-                    </div>
-                  ))}
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`font-semibold px-1.5 py-0.5 rounded text-[9px] border ${
+                                  art.verification_status === 'cached_verified'
+                                    ? 'bg-[#f5a623]/15 text-[#f5a623] border-[#f5a623]/30'
+                                    : 'bg-[#00df8f]/15 text-[#00df8f] border-[#00df8f]/30'
+                                }`}
+                              >
+                                {badgeLabel} · {art.provider || 'RSS/GDELT'}
+                              </span>
+                              <span
+                                className={`font-semibold px-1.5 py-0.5 rounded text-[9px] border uppercase ${polarityClass}`}
+                                title="CounterVerse Model Estimate (event polarity)"
+                              >
+                                Polarity: {polarity}
+                              </span>
+                              <span
+                                className="font-semibold px-1.5 py-0.5 rounded text-[9px] border border-[#38bdf8]/30 bg-[#38bdf8]/10 text-[#38bdf8] uppercase"
+                                title="CounterVerse Model Estimate (observed vs potential)"
+                              >
+                                {occurrence}
+                              </span>
+                              <span
+                                className="font-semibold px-1.5 py-0.5 rounded text-[9px] border border-[#64748b]/40 bg-[#1e293b] text-[#cbd5e1]"
+                                title="Event Geography vs CounterVerse India Scope Relevance"
+                              >
+                                {eventGeo} · {scopeRel}
+                              </span>
+                            </div>
+                            <span className="text-[#94a3b8] font-mono text-[9px]">
+                              {isConfirmedAdverse
+                                ? `CounterVerse Estimated Risk Score: ${art.disruptionScore}%`
+                                : `CounterVerse Relevance: ${art.counterverse_relevance_score ?? art.disruptionScore}%`}
+                            </span>
+                          </div>
+                          <p className="text-xs font-medium text-[#f1f5f9] leading-snug line-clamp-2">
+                            {art.title}
+                          </p>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[9.5px] text-[#94a3b8]">
+                            <span>
+                              {art.publisher || art.source}
+                              {safePubDomain ? ` (${safePubDomain} · RSS metadata)` : ' (publisher domain unverified)'} · {pubDisplay}
+                            </span>
+                            {resolvedOrigUrl ? (
+                              <a
+                                href={resolvedOrigUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-[#00df8f] underline hover:text-white"
+                              >
+                                Open original article
+                              </a>
+                            ) : providerRedirectUrl ? (
+                              <span className="inline-flex items-center gap-2">
+                                <span className="text-[#f5a623]">Original publisher URL unresolved</span>
+                                <a
+                                  href={providerRedirectUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="text-[#38bdf8] underline hover:text-white"
+                                >
+                                  Open via Google News
+                                </a>
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               )}
             </div>
@@ -609,10 +787,10 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
               />
             </div>
 
-            {/* Quick Samples */}
+            {/* Quick Samples (Synthetic Scenario Mode — Separate from Live News) */}
             <div>
-              <span className="text-[10px] font-bold tracking-widest text-[#666666] uppercase block mb-1.5">
-                QUICK SAMPLES & STRESS VECTORS
+              <span className="text-[10px] font-bold tracking-widest text-[#f5a623] uppercase block mb-1.5">
+                SYNTHETIC SCENARIO MODE (Controlled Test Inputs — Not Live News)
               </span>
               <div className="flex flex-wrap gap-2">
                 {PREDEFINED_SAMPLES.map((s) => (
@@ -946,6 +1124,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           />
         )}
       </section>
+      {/* 6. Optional Operational Inventory Simulation (Module F) */}
+      <OperationalSimulationPanel
+        selectedOEM={selectedOEM}
+        activeAnalysis={activeAnalysis}
+        onSimulationComplete={onOperationalSimComplete}
+      />
     </div>
   );
 };

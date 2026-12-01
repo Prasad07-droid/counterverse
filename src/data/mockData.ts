@@ -109,73 +109,60 @@ export const PREDEFINED_SAMPLES: { label: string; text: string; choke: string; s
 
 export interface ScrapedNewsArticle {
   id: string;
+  article_id?: string;
   title: string;
   source: string;
+  publisher?: string;
+  publisher_domain?: string;
+  provider_domain?: string;
+  source_domain?: string;
+  provider_url?: string;
+  original_article_url?: string | null;
+  resolved_final_url?: string | null;
+  original_url_resolved?: boolean;
+  original_url?: string;
+  url?: string;
+  published_at?: string | null;
+  first_seen_at?: string | null;
+  retrieved_at?: string;
+  provider?: string;
+  article_snippet?: string;
+  date_verified?: boolean;
+  source_verified?: boolean;
+  source_metadata_validated?: boolean;
+  claim_grounded?: boolean | null;
+  independently_corroborated?: boolean;
+  verification_scope?: string;
+  verification_status?: 'verified_live' | 'cached_verified' | 'unverified';
+  blocking_rejection_reasons?: string[];
+  non_blocking_validation_warnings?: string[];
+  verification_reasons?: string[];
+  event_polarity?: 'adverse' | 'mitigating' | 'neutral' | 'uncertain';
+  polarity_supporting_text?: string | null;
+  polarity_confidence?: number;
+  polarity_confidence_label?: string;
+  polarity_needs_human_review?: boolean;
+  occurrence_type?: 'observed' | 'potential' | 'forecast' | 'historical' | 'unknown';
+  occurrence_supporting_text?: string | null;
+  occurrence_confidence?: number;
+  occurrence_needs_human_review?: boolean;
+  event_geography?: string;
+  counterverse_scope_relevance?: string;
+  geographic_relevance?: 'India direct' | 'India indirect / global exposure' | 'Other market' | 'Unknown';
+  geographic_supporting_text?: string | null;
+  geographic_confidence?: number;
+  is_synthetic?: boolean;
   pubDate: string;
   topic: string;
   disruptionScore: number;
+  counterverse_relevance_score?: number;
   severity: 'CRITICAL' | 'SEVERE' | 'MODERATE';
   chokePoint: string;
   vector: string;
 }
 
-export const LIVE_SCRAPED_NEWS: ScrapedNewsArticle[] = [
-  {
-    id: 'sn-1',
-    title: 'China Ministry of Commerce mandates state approvals for Gallium and Germanium shipments, cutting supply to automotive wafer fabs by 42%.',
-    source: 'Reuters Global Trade',
-    pubDate: '24 mins ago',
-    topic: 'Critical Minerals',
-    disruptionScore: 94,
-    severity: 'CRITICAL',
-    chokePoint: 'Raw Material Supplier',
-    vector: 'Export restriction',
-  },
-  {
-    id: 'sn-2',
-    title: 'TSMC and Vanguard pause automotive MCU fabrication lines in Hsinchu following regional grid power drop and automated safety shutdowns.',
-    source: 'Nikkei Asia Tech',
-    pubDate: '1 hr ago',
-    topic: 'Semiconductors & Fabs',
-    disruptionScore: 89,
-    severity: 'SEVERE',
-    chokePoint: 'Tier-1 Supplier A',
-    vector: 'Semiconductor fab shutdown',
-  },
-  {
-    id: 'sn-3',
-    title: 'Suez Canal container bypass diverts 18 container vessels around Cape of Good Hope, adding 14–20 days delivery delay to Indian ports.',
-    source: 'FreightWaves Maritime',
-    pubDate: '2 hrs ago',
-    topic: 'Maritime Corridors',
-    disruptionScore: 78,
-    severity: 'MODERATE',
-    chokePoint: 'Shanghai Port',
-    vector: 'Maritime disruption',
-  },
-  {
-    id: 'sn-4',
-    title: 'Tier-1 automotive component makers warn of acute 40-week backlog on body electronics microcontrollers across Pune and Chennai manufacturing hubs.',
-    source: 'Economic Times Auto',
-    pubDate: '3 hrs ago',
-    topic: 'Automotive Components',
-    disruptionScore: 82,
-    severity: 'SEVERE',
-    chokePoint: 'Tier-2 Fabricator',
-    vector: 'Component allocation',
-  },
-  {
-    id: 'sn-5',
-    title: 'Dense fog and berth congestion at Port of Shanghai delay container vessel departures carrying automotive semiconductors by 9 days.',
-    source: 'Journal of Commerce',
-    pubDate: '5 hrs ago',
-    topic: 'Logistics Hubs',
-    disruptionScore: 71,
-    severity: 'MODERATE',
-    chokePoint: 'Shanghai Port',
-    vector: 'Port closure',
-  },
-];
+// Synthetic fallback news must NEVER be shown in Live Scraping mode.
+export const LIVE_SCRAPED_NEWS: ScrapedNewsArticle[] = [];
 
 export const STRESS_VECTORS = [
   'Export restriction',

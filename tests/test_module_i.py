@@ -233,6 +233,17 @@ def test_e_no_forbidden_phrases_and_strict_ascii():
     # 1. Strict ASCII encoding check
     pdf_text = pdf_bytes.decode("ascii")
 
+    # Strip the official project title occurrences before checking forbidden phrases
+    # so the canonical project name in REPORT_TITLE/FOOTER_TEXT is preserved while
+    # unsupported "Causal AI" claims elsewhere in the PDF remain prohibited.
+    official_project_title = (
+        "Causal AI and Small Language Models for Supply Chain Disruption Forecasting "
+        "and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing"
+    )
+    pdf_text_without_title = re.sub(
+        re.escape(official_project_title), "", pdf_text, flags=re.IGNORECASE
+    )
+
     # 2. Forbidden phrases
     forbidden_phrases = [
         "zero hallucination",
@@ -245,12 +256,31 @@ def test_e_no_forbidden_phrases_and_strict_ascii():
         "Confidential",
     ]
     for fp in forbidden_phrases:
-        assert fp.lower() not in pdf_text.lower(), f"Forbidden phrase '{fp}' found in PDF output"
+        target_text = pdf_text_without_title if fp.lower() == "causal ai" else pdf_text
+        assert fp.lower() not in target_text.lower(), f"Forbidden phrase '{fp}' found in PDF output"
 
     # 3. Hinglish marker words
     hinglish_words = ["hai", "karo", "nahi", "kya", "aur", "liye", "matlab"]
     for hw in hinglish_words:
         assert not re.search(r"\b" + re.escape(hw) + r"\b", pdf_text, re.IGNORECASE), f"Hinglish word '{hw}' found in PDF output"
+
+
+def test_e2_unsupported_causal_ai_claim_still_caught():
+    """Verify that unsupported 'Causal AI' claims outside the official title are still flagged."""
+    payload = {
+        "headline": "Causal AI proves chip shortage will end tomorrow",
+        "target_oem": "Maruti Suzuki",
+        "engine_used": "fast",
+        "risk_score": 0.65,
+    }
+    data = build_report_data(payload)
+    pdf_text = render_pdf_bytes(data).decode("ascii")
+    official_project_title = (
+        "Causal AI and Small Language Models for Supply Chain Disruption Forecasting "
+        "and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing"
+    )
+    stripped = re.sub(re.escape(official_project_title), "", pdf_text, flags=re.IGNORECASE)
+    assert "causal ai" in stripped.lower()
 
 
 def test_f_same_input_twice_identical_text():

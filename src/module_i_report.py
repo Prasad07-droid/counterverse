@@ -22,6 +22,7 @@ def _utc_now() -> datetime:
 # Project pipeline helpers
 from src.module_c_causal import (
     calculate_deterministic_risk_score,
+    classify_risk_state,
     simulate_causal_impact,
     compute_cost_adjusted_recommendation,
     RISK_THRESHOLD_HIGH,
@@ -32,6 +33,7 @@ from src.module_d_mc import run_monte_carlo
 from src.module_e_pcar import (
     calculate_pcar,
     calculate_pcar_by_company,
+    compute_pcar_attribution,
     METRIC_VERSION,
     PCAR_ASSUMPTIONS,
 )
@@ -353,21 +355,122 @@ def build_report_data(result: Dict[str, Any]) -> Dict[str, Any]:
         "Qualify Dual Source becomes optimal at PCaR >= 100.00 Cr (net benefit exceeds Buffer)."
     )
 
-    # 9. Formulate narrative strings (for backwards compatibility)
+    # 9. Risk-state & PCaR attribution semantics
+    cg = signal.get("claim_grounding") or {}
+    event_polarity = signal.get("event_polarity") or cg.get("event_polarity") or risk_meta.get("event_polarity") or "uncertain"
+    occurrence_type = signal.get("occurrence_type") or cg.get("occurrence_type") or risk_meta.get("occurrence_type") or "unknown"
+
+    has_validated_grounding = bool(
+        isinstance(result.get("signal"), dict)
+        and (
+            result["signal"].get("claim_grounding")
+            or result["signal"].get("event_polarity")
+            or result["signal"].get("occurrence_type")
+        )
+    )
+    explicit_state = result.get("risk_state") or (risk_meta.get("risk_state") if has_validated_grounding else None)
+    if explicit_state in (
+        "confirmed_observed_disruption",
+        "potential_scenario",
+        "suppressed_signal",
+        "unconfirmed_standalone_scenario",
+    ):
+        risk_state = explicit_state
+    elif has_validated_grounding:
+        risk_state = classify_risk_state(signal).get("risk_state", "unconfirmed_standalone_scenario")
+    else:
+        risk_state = "unconfirmed_standalone_scenario"
+
+    requires_human_confirmation = bool(
+        result.get("requires_human_confirmation")
+        if result.get("requires_human_confirmation") is not None
+        else risk_meta.get("requires_human_confirmation", risk_state == "potential_scenario")
+    )
+    confirmed_alert_eligible = bool(
+        result.get("confirmed_alert_eligible")
+        if result.get("confirmed_alert_eligible") is not None
+        else risk_meta.get("confirmed_alert_eligible", risk_state == "confirmed_observed_disruption")
+    )
+
+    state_banner_map = {
+        "confirmed_observed_disruption": "CONFIRMED OBSERVED DISRUPTION",
+        "potential_scenario": "POTENTIAL SCENARIO — CONFIRMATION REQUIRED",
+        "suppressed_signal": "SUPPRESSED SIGNAL — NO CONFIRMED DISRUPTION",
+        "unconfirmed_standalone_scenario": "STANDALONE WHAT-IF SCENARIO — NOT A VERIFIED NEWS EVENT",
+    }
+    state_banner = state_banner_map.get(risk_state, "STANDALONE WHAT-IF SCENARIO — NOT A VERIFIED NEWS EVENT")
+    risk_state_label = result.get("risk_state_label") or risk_meta.get("risk_state_label") or state_banner
+
+    pcar_attribution = result.get("pcar_attribution")
+    if has_real_pcar and not isinstance(pcar_attribution, dict):
+        try:
+            base_probs = simulate_causal_impact({"is_disruption": False, "severity": 0, "duration_days": 0})
+            base_mc = run_monte_carlo(base_probs, n_samples=int(n_samples or 10000), random_seed=42)
+            base_macro = calculate_pcar(base_mc, company_name="Entire Indian Automotive Industry", random_seed=42)
+            if target_oem in ("Macro (aggregate)", "Entire Indian Automotive Industry"):
+                base_oem = base_macro
+            else:
+                try:
+                    base_oem = calculate_pcar_by_company(target_oem, base_macro)
+                except (ValueError, KeyError):
+                    base_oem = calculate_pcar(base_mc, company_name=target_oem, random_seed=42)
+            pcar_attribution = compute_pcar_attribution(pcar_metrics, base_oem, risk_state=risk_state)
+        except Exception:
+            pcar_attribution = None
+
+    attr_dict = pcar_attribution if isinstance(pcar_attribution, dict) else {}
+    baseline_pcar_95_crore = attr_dict.get("baseline_pcar_95_crore")
+    scenario_pcar_95_crore = attr_dict.get("scenario_pcar_95_crore", pcar_95_crore)
+    incremental_pcar_95_crore = attr_dict.get("incremental_pcar_95_crore")
+    event_attributable_pcar_95_crore = attr_dict.get("event_attributable_pcar_95_crore")
+    event_attributable_pcar_eligible = bool(attr_dict.get("event_attributable_pcar_eligible", False))
+    pcar_attribution_status = attr_dict.get("pcar_attribution_status", "not_available")
+    pcar_attribution_label = attr_dict.get("pcar_attribution_label", state_banner)
+
+    # 10. Formulate state-aware narrative strings (for backwards compatibility)
     p95_str = _fmt_val(p95_drop, 1, "%")
     mean_str = _fmt_val(mean_drop, 1, "%")
     pcar_95_str = _fmt_val(pcar_95_crore, 2, " Cr") if has_real_pcar else "Not available"
 
-    explanation = (
-        f"Detected {event_type} affecting {component} in {region_str} "
-        f"with severity {severity_pct if severity_pct is not None else 'Not available'}% "
-        f"for ~{duration_days if duration_days is not None else 'Not available'} days."
-    )
-
-    estimated_impact = (
-        f"Monte Carlo simulation estimates a mean production drop of {mean_str} "
-        f"(P95 = {p95_str}). Estimated P95 PCaR for {target_oem} is {pcar_95_str}."
-    )
+    if risk_state == "suppressed_signal":
+        explanation = (
+            f"[{state_banner}] No active supply disruption confirmed for {component} ({region_str}); "
+            f"baseline model floor is not attributed to the article."
+        )
+        estimated_impact = (
+            f"[{state_banner}] Monte Carlo baseline mean drop is {mean_str} (P95 = {p95_str}). "
+            f"Baseline P95 model output for {target_oem} is {pcar_95_str}; Event-Attributable PCaR: Not Established."
+        )
+    elif risk_state == "potential_scenario":
+        explanation = (
+            f"[{state_banner}] Unconfirmed potential {event_type} affecting {component} in {region_str} "
+            f"(modeled severity {severity_pct if severity_pct is not None else 'Not available'}% "
+            f"for ~{duration_days if duration_days is not None else 'Not available'} days; human confirmation required)."
+        )
+        estimated_impact = (
+            f"[{state_banner}] Conditional what-if Monte Carlo estimates mean drop of {mean_str} (P95 = {p95_str}). "
+            f"Conditional scenario P95 exposure for {target_oem} is {pcar_95_str} (not realized or confirmed event-attributable loss)."
+        )
+    elif risk_state == "unconfirmed_standalone_scenario":
+        explanation = (
+            f"[{state_banner}] Standalone what-if {event_type} simulation for {component} in {region_str} "
+            f"(modeled severity {severity_pct if severity_pct is not None else 'Not available'}% "
+            f"for ~{duration_days if duration_days is not None else 'Not available'} days; not a verified news event)."
+        )
+        estimated_impact = (
+            f"[{state_banner}] Standalone scenario Monte Carlo estimates mean drop of {mean_str} (P95 = {p95_str}). "
+            f"Conditional scenario P95 exposure for {target_oem} is {pcar_95_str}; news-event attribution is not established."
+        )
+    else:
+        explanation = (
+            f"[{state_banner}] Detected {event_type} affecting {component} in {region_str} "
+            f"with severity {severity_pct if severity_pct is not None else 'Not available'}% "
+            f"for ~{duration_days if duration_days is not None else 'Not available'} days."
+        )
+        estimated_impact = (
+            f"Monte Carlo simulation estimates a mean production drop of {mean_str} "
+            f"(P95 = {p95_str}). Estimated P95 PCaR for {target_oem} is {pcar_95_str}."
+        )
 
     return {
         "metadata": {
@@ -390,10 +493,18 @@ def build_report_data(result: Dict[str, Any]) -> Dict[str, Any]:
             "confidence": confidence,
             "confidence_reason": confidence_reason or "Automated signal extraction",
             "generic_note": generic_note,
+            "event_polarity": event_polarity,
+            "occurrence_type": occurrence_type,
         },
         "risk": {
             "risk_score": risk_score,
             "risk_band": risk_band,
+            "risk_state": risk_state,
+            "risk_state_label": risk_state_label,
+            "state_banner": state_banner,
+            "requires_human_confirmation": requires_human_confirmation,
+            "confirmed_alert_eligible": confirmed_alert_eligible,
+            "confirmed_incident_summary_eligible": risk_state == "confirmed_observed_disruption",
             "band_directive": band_directive,
             "factors": factor_table,
             "threshold_info": f"LOW < {RISK_THRESHOLD_MEDIUM:.2f}, MEDIUM {RISK_THRESHOLD_MEDIUM:.2f}-{RISK_THRESHOLD_HIGH:.2f}, HIGH >= {RISK_THRESHOLD_HIGH:.2f}",
@@ -417,6 +528,14 @@ def build_report_data(result: Dict[str, Any]) -> Dict[str, Any]:
             "pcar_99_crore": pcar_99_crore,
             "worst_case_loss_crore": worst_case_loss_crore,
             "extra_procurement_cost_crore": extra_proc_cost,
+            "baseline_pcar_95_crore": baseline_pcar_95_crore,
+            "scenario_pcar_95_crore": scenario_pcar_95_crore,
+            "incremental_pcar_95_crore": incremental_pcar_95_crore,
+            "event_attributable_pcar_95_crore": event_attributable_pcar_95_crore,
+            "event_attributable_pcar_eligible": event_attributable_pcar_eligible,
+            "pcar_attribution_status": pcar_attribution_status,
+            "pcar_attribution_label": pcar_attribution_label,
+            "pcar_attribution": pcar_attribution,
             "formula": "PCaR = Drop% x Base x Spot premium U[1.3, 2.8]",
             "metric_version": METRIC_VERSION,
             "assumptions": dict(PCAR_ASSUMPTIONS),
@@ -446,6 +565,7 @@ def build_report_data(result: Dict[str, Any]) -> Dict[str, Any]:
             "confidence_limits_text": CONFIDENCE_LIMITS_TEXT,
             "footer_text": FOOTER_TEXT,
         },
+        "operational_simulation": result.get("operational_simulation"),
         # Backwards compatibility fields
         "explanation": explanation,
         "estimated_impact": estimated_impact,
@@ -609,20 +729,25 @@ def render_pdf_bytes(data: Dict[str, Any]) -> bytes:
 
     risk_score_str = _fmt_val(risk.get("risk_score"), 3)
     risk_band = risk.get("risk_band", "Not available")
+    risk_state = risk.get("risk_state", "unconfirmed_standalone_scenario")
+    state_banner = risk.get("state_banner", "STANDALONE WHAT-IF SCENARIO - NOT A VERIFIED NEWS EVENT")
     p95_pcar_str = _fmt_val(pcar.get("pcar_95_crore"), 2, " INR Cr") if pcar.get("has_real_pcar") else "Not available"
+    attr_p95_val = pcar.get("event_attributable_pcar_95_crore")
+    attr_p95_str = _fmt_val(attr_p95_val, 2, " INR Cr") if (pcar.get("event_attributable_pcar_eligible") and attr_p95_val is not None) else "Not Established"
     mean_drop_str = _fmt_val(mc.get("mean_drop"), 1, "%")
     p95_drop_str = _fmt_val(mc.get("p95_drop"), 1, "%")
     cost_action = dec.get("cost_adjusted_action", "Not available")
 
     exec_lines = [
+        f"- Risk-State Classification: {state_banner} (Confirmed Alert Eligible: {risk.get('confirmed_alert_eligible')}).",
         f"- Risk Assessment: {risk_band} Band (Deterministic Score = {risk_score_str}).",
-        f"- Financial Exposure: Estimated P95 Procurement Cost at Risk (PCaR) is {p95_pcar_str} (scenario estimate).",
-        f"- Production Disruption: Monte Carlo predicts mean production drop of {mean_drop_str} (P95 drop = {p95_drop_str}).",
+        f"- Financial Exposure: Scenario P95 PCaR = {p95_pcar_str} | Event-Attributable P95 = {attr_p95_str} ({pcar.get('pcar_attribution_label')}).",
+        f"- Production Disruption: Monte Carlo mean drop = {mean_drop_str} (P95 drop = {p95_drop_str}).",
         f"- Recommended Directive: {cost_action} (derived from cost-benefit net analysis).",
     ]
     for line in exec_lines:
-        p1.add_text(line, 55, y, font="/F2", size=9.5, r=0.15, g=0.15, b=0.15)
-        y -= 14
+        y = p1.add_wrapped_text(line, 55, y, max_chars=82, line_height=13, font="/F2", size=9.0, r=0.15, g=0.15, b=0.15)
+        y -= 2
 
     y -= 10
 
@@ -774,11 +899,12 @@ def render_pdf_bytes(data: Dict[str, Any]) -> bytes:
 
     fin_rows = [
         ("Base Spend (effective_base_crore)", _fmt_val(pcar.get("effective_base_crore"), 2), "Comtrade x Market Share x DR"),
+        ("Baseline P95 Floor", _fmt_val(pcar.get("baseline_pcar_95_crore"), 2), "LOW-State Baseline Model Floor"),
         ("Mean PCaR Loss", _fmt_val(pcar.get("mean_loss_crore"), 2), "Expected Stressed Loss"),
-        ("Median PCaR Loss", _fmt_val(pcar.get("median_loss_crore"), 2), "P50 Loss Level"),
-        ("PCaR P95 Loss", _fmt_val(pcar.get("pcar_95_crore"), 2), "95% Value at Risk (Scenario)"),
+        ("PCaR P95 Loss (Scenario)", _fmt_val(pcar.get("pcar_95_crore"), 2), "95% Value at Risk (Scenario)"),
+        ("Incremental P95 Exposure", _fmt_val(pcar.get("incremental_pcar_95_crore"), 2), "Scenario Minus Baseline Floor"),
+        ("Event-Attributable P95 PCaR", attr_p95_str, pcar.get("pcar_attribution_status", "not_available")),
         ("PCaR P99 Loss", _fmt_val(pcar.get("pcar_99_crore"), 2), "99% Tail Risk Exposure"),
-        ("Worst Case Loss", _fmt_val(pcar.get("worst_case_loss_crore"), 2), "Max Simulation Draw"),
         ("Extra Procurement Cost (Mean)", _fmt_val(pcar.get("extra_procurement_cost_crore"), 2), "Spot Premium Above Baseline"),
     ]
 
@@ -798,12 +924,34 @@ def render_pdf_bytes(data: Dict[str, Any]) -> bytes:
     p2.add_line(50, y - 4, 545, y - 4, 0.8, 0.8, 0.8)
     y -= 16
 
-    op_sentences = [
-        f"1. A deterministic risk score of {risk_score_str} places current exposure in the {risk_band} tier.",
-        f"2. Simulation results show 95% of disruption scenarios generate less than {p95_pcar_str} in procurement cost.",
-        f"3. Operational continuity indicates an expected mean production drop of {mean_drop_str} under unmitigated disruption.",
-        f"4. The recommended mitigation action ({cost_action}) aims to preserve supply buffer across Tier-1/2 components.",
-    ]
+    if risk_state == "suppressed_signal":
+        op_sentences = [
+            f"1. Classification: {state_banner} (Risk Score = {risk_score_str}, {risk_band} tier).",
+            f"2. Baseline model floor P95 is {p95_pcar_str}; Event-Attributable PCaR is Not Established for this article.",
+            f"3. Confirmed incident summary inclusion: False; no active supply disruption is attributed to this signal.",
+            f"4. Recommended action ({cost_action}) maintains standard operational monitoring.",
+        ]
+    elif risk_state == "potential_scenario":
+        op_sentences = [
+            f"1. Classification: {state_banner} (Score = {risk_score_str}, {risk_band} tier; Human Confirmation Required).",
+            f"2. Conditional what-if scenario P95 exposure is {p95_pcar_str}; Event-Attributable PCaR is Not Established (not realized loss).",
+            f"3. Confirmed incident summary inclusion: False; excluded from confirmed disruption counts and alerts.",
+            f"4. Contingency option ({cost_action}) is evaluated strictly for what-if preparedness.",
+        ]
+    elif risk_state == "unconfirmed_standalone_scenario":
+        op_sentences = [
+            f"1. Classification: {state_banner} (Score = {risk_score_str}, {risk_band} tier).",
+            f"2. Standalone scenario P95 exposure is {p95_pcar_str}; Event-Attributable PCaR is Not Established (not a verified news event).",
+            f"3. Simulation reflects user-parameterized stress testing rather than an observed external news shock.",
+            f"4. Contingent mitigation option ({cost_action}) applies only if the modeled shock materializes.",
+        ]
+    else:
+        op_sentences = [
+            f"1. Classification: {state_banner} (Deterministic risk score {risk_score_str}, {risk_band} tier).",
+            f"2. Scenario P95 PCaR is {p95_pcar_str}; Event-Attributable Incremental P95 PCaR is {attr_p95_str}.",
+            f"3. Operational continuity indicates an expected mean production drop of {mean_drop_str} under unmitigated disruption.",
+            f"4. Recommended mitigation action ({cost_action}) aims to preserve supply buffer across Tier-1/2 components.",
+        ]
     for s in op_sentences:
         p2.add_text(s, 55, y, font="/F2", size=8.5, r=0.15, g=0.15, b=0.15)
         y -= 13
@@ -908,49 +1056,161 @@ def render_pdf_bytes(data: Dict[str, Any]) -> bytes:
     p3.add_text(f"Generation Timestamp: {meta.get('timestamp_utc')}", 55, y, font="/F2", size=8)
 
     # ────────────────────────────────────────────────────────────
-    # ASSEMBLE RAW PDF 1.4 FILE WITH EXACT XREF TABLE
+    # OPTIONAL PAGE 4: Operational Inventory Simulation (Module F)
     # ────────────────────────────────────────────────────────────
-    page1_stream = p1.get_stream()
-    page2_stream = p2.get_stream()
-    page3_stream = p3.get_stream()
+    ops_sim = data.get("operational_simulation")
+    if isinstance(ops_sim, dict) and ops_sim:
+        total_pages = 4
+        p1.total_pages = 4
+        p2.total_pages = 4
+        p3.total_pages = 4
+        p4 = PDFPageBuilder(4, 4)
 
-    # Objects in order:
-    # 1: Catalog
-    # 2: Pages
-    # 3: Page 1
-    # 4: Page 2
-    # 5: Page 3
-    # 6: Page 1 Stream
-    # 7: Page 2 Stream
-    # 8: Page 3 Stream
-    # 9: Font Helvetica-Bold
-    # 10: Font Helvetica
-    # 11: Font Courier
+        p4.add_rect(50, 755, 495, 40, 0.08, 0.12, 0.20, fill=True)
+        p4.add_text("12. OPERATIONAL INVENTORY SIMULATION (DETERMINISTIC WHAT-IF)", 60, 777, font="/F1", size=12, r=1, g=1, b=1)
+        p4.add_text(
+            f"Type: {ops_sim.get('simulation_type', 'deterministic_what_if')} | Assumptions: {ops_sim.get('assumptions_mode', 'caller_supplied')}",
+            60,
+            762,
+            font="/F2",
+            size=8.5,
+            r=0.7,
+            g=0.85,
+            b=1.0,
+        )
 
-    objs = [
-        # 1: Catalog
-        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        # 2: Pages
-        "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>\nendobj\n",
-        # 3: Page 1
-        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R >> >> >>\nendobj\n",
-        # 4: Page 2
-        "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 7 0 R /Resources << /Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R >> >> >>\nendobj\n",
-        # 5: Page 3
-        "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 8 0 R /Resources << /Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R >> >> >>\nendobj\n",
-        # 6: Page 1 Stream
-        f"6 0 obj\n<< /Length {len(page1_stream)} >>\nstream\n{page1_stream}\nendstream\nendobj\n",
-        # 7: Page 2 Stream
-        f"7 0 obj\n<< /Length {len(page2_stream)} >>\nstream\n{page2_stream}\nendstream\nendobj\n",
-        # 8: Page 3 Stream
-        f"8 0 obj\n<< /Length {len(page3_stream)} >>\nstream\n{page3_stream}\nendstream\nendobj\n",
-        # 9: Font F1
-        "9 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n",
-        # 10: Font F2
-        "10 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-        # 11: Font F3
-        "11 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
-    ]
+        y4 = 735
+        cmp_ops = ops_sim.get("operational_comparison", {})
+        val_chk = ops_sim.get("validation_checks", {})
+        p4.add_text("Scenario Comparison (Not Monte Carlo Confidence Intervals)", 50, y4, font="/F1", size=10.5)
+        y4 -= 15
+        p4.add_text(
+            f"Baseline Unmet: {_fmt_val(cmp_ops.get('baseline_unmet_units'), 2)} units | Unmitigated Unmet: {_fmt_val(cmp_ops.get('unmitigated_unmet_units'), 2)} units | Mitigated Unmet: {_fmt_val(cmp_ops.get('mitigated_unmet_units'), 2)} units",
+            55,
+            y4,
+            font="/F2",
+            size=8.5,
+        )
+        y4 -= 13
+        p4.add_text(
+            f"Mitigation Recovery: {_fmt_val(cmp_ops.get('mitigation_recovery_pct'), 2, '%')} | Unmitigated 1st Stockout Day: {_fmt_val(cmp_ops.get('unmitigated_first_stockout_day'), 0)}",
+            55,
+            y4,
+            font="/F2",
+            size=8.5,
+        )
+        y4 -= 13
+        p4.add_text(
+            f"Inventory Conservation Verified (Base/Unmit/Mit): {val_chk.get('baseline_conservation_verified')} / {val_chk.get('unmitigated_conservation_verified')} / {val_chk.get('mitigated_conservation_verified')}",
+            55,
+            y4,
+            font="/F2",
+            size=8.5,
+        )
+        y4 -= 22
+
+        bom_b = ops_sim.get("bom_bottleneck")
+        p4.add_text("BOM Bottleneck & Alternative Supply Constraints", 50, y4, font="/F1", size=10.5)
+        y4 -= 15
+        if isinstance(bom_b, dict):
+            u_bom = bom_b.get("unmitigated", {})
+            m_bom = bom_b.get("mitigated", {})
+            p4.add_text(
+                f"Program: {bom_b.get('vehicle_program_name')} | Unmitigated Lost Vehicles: {_fmt_val(u_bom.get('total_affected_vehicle_units'), 2)} | Mitigated Lost Vehicles: {_fmt_val(m_bom.get('total_affected_vehicle_units'), 2)}",
+                55,
+                y4,
+                font="/F2",
+                size=8.5,
+            )
+            y4 -= 13
+        else:
+            p4.add_text("No unit-level vehicle program BOM supplied for this simulation.", 55, y4, font="/F2", size=8.5)
+            y4 -= 13
+
+        alt_src = ops_sim.get("alternative_sourcing", {}).get("supplier_summary", [])
+        p4.add_text(f"Alternative Suppliers Configured: {len(alt_src)} (shared spare capacity & lead-time enforced)", 55, y4, font="/F2", size=8.5)
+        y4 -= 22
+
+        comp_exp = ops_sim.get("component_value_exposure", {}).get("unmitigated", {})
+        rev_risk = ops_sim.get("oem_revenue_at_risk", {}).get("unmitigated", {})
+        p4.add_text("Separated Financial Metrics (Non-Additive with PCaR)", 50, y4, font="/F1", size=10.5)
+        y4 -= 15
+        p4.add_text(
+            f"Component Value Exposed (Unmitigated): {_fmt_val(comp_exp.get('total_exposed_crore'), 4, ' Cr')} ({comp_exp.get('status', 'Not available')})",
+            55,
+            y4,
+            font="/F2",
+            size=8.5,
+        )
+        y4 -= 13
+        p4.add_text(
+            f"OEM Revenue-at-Risk (Unmitigated): {_fmt_val(rev_risk.get('oem_revenue_at_risk_crore'), 4, ' Cr')} ({rev_risk.get('status', 'Not available')})",
+            55,
+            y4,
+            font="/F2",
+            size=8.5,
+        )
+        y4 -= 20
+
+        warns = ops_sim.get("warnings", [])
+        if warns:
+            p4.add_text("Data Quality & Boundary Warnings:", 50, y4, font="/F1", size=9.5)
+            y4 -= 13
+            for w in warns[:5]:
+                y4 = p4.add_wrapped_text(f"- {w}", 55, y4, max_chars=82, line_height=11, font="/F2", size=8)
+
+        page1_stream = p1.get_stream()
+        page2_stream = p2.get_stream()
+        page3_stream = p3.get_stream()
+        page4_stream = p4.get_stream()
+
+        objs = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 7 0 R /Resources << /Font << /F1 11 0 R /F2 12 0 R /F3 13 0 R >> >> >>\nendobj\n",
+            "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 8 0 R /Resources << /Font << /F1 11 0 R /F2 12 0 R /F3 13 0 R >> >> >>\nendobj\n",
+            "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 9 0 R /Resources << /Font << /F1 11 0 R /F2 12 0 R /F3 13 0 R >> >> >>\nendobj\n",
+            "6 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 10 0 R /Resources << /Font << /F1 11 0 R /F2 12 0 R /F3 13 0 R >> >> >>\nendobj\n",
+            f"7 0 obj\n<< /Length {len(page1_stream)} >>\nstream\n{page1_stream}\nendstream\nendobj\n",
+            f"8 0 obj\n<< /Length {len(page2_stream)} >>\nstream\n{page2_stream}\nendstream\nendobj\n",
+            f"9 0 obj\n<< /Length {len(page3_stream)} >>\nstream\n{page3_stream}\nendstream\nendobj\n",
+            f"10 0 obj\n<< /Length {len(page4_stream)} >>\nstream\n{page4_stream}\nendstream\nendobj\n",
+            "11 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n",
+            "12 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+            "13 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+        ]
+    else:
+        # ────────────────────────────────────────────────────────────
+        # ASSEMBLE RAW PDF 1.4 FILE WITH EXACT XREF TABLE (3 PAGES)
+        # ────────────────────────────────────────────────────────────
+        page1_stream = p1.get_stream()
+        page2_stream = p2.get_stream()
+        page3_stream = p3.get_stream()
+
+        objs = [
+            # 1: Catalog
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            # 2: Pages
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>\nendobj\n",
+            # 3: Page 1
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R >> >> >>\nendobj\n",
+            # 4: Page 2
+            "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 7 0 R /Resources << /Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R >> >> >>\nendobj\n",
+            # 5: Page 3
+            "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 8 0 R /Resources << /Font << /F1 9 0 R /F2 10 0 R /F3 11 0 R >> >> >>\nendobj\n",
+            # 6: Page 1 Stream
+            f"6 0 obj\n<< /Length {len(page1_stream)} >>\nstream\n{page1_stream}\nendstream\nendobj\n",
+            # 7: Page 2 Stream
+            f"7 0 obj\n<< /Length {len(page2_stream)} >>\nstream\n{page2_stream}\nendstream\nendobj\n",
+            # 8: Page 3 Stream
+            f"8 0 obj\n<< /Length {len(page3_stream)} >>\nstream\n{page3_stream}\nendstream\nendobj\n",
+            # 9: Font F1
+            "9 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n",
+            # 10: Font F2
+            "10 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+            # 11: Font F3
+            "11 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+        ]
 
     header = "%PDF-1.4\n"
     offsets = [0]

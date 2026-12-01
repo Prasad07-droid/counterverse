@@ -12,6 +12,7 @@ export const App: React.FC = () => {
   const [extractionEngine, setExtractionEngine] = useState<ExtractionEngine>('fast');
   const [simulationSeed, setSimulationSeed] = useState<number>(42);
   const [latestAnalysisResult, setLatestAnalysisResult] = useState<any | null>(null);
+  const [latestOperationalResult, setLatestOperationalResult] = useState<any | null>(null);
   const [appMode, setAppMode] = useState<AppMode>('decision');
 
   const selectedOEM = OEM_PROFILES[selectedOEMKey];
@@ -34,6 +35,7 @@ export const App: React.FC = () => {
           selectedOEM={selectedOEM}
           onAnalysisComplete={setLatestAnalysisResult}
           latestAnalysisResult={latestAnalysisResult}
+          onOperationalSimComplete={setLatestOperationalResult}
           appMode={appMode}
           onToggleMode={setAppMode}
         />
@@ -46,7 +48,10 @@ export const App: React.FC = () => {
         />
       )}
       {currentView === 'governance' && (
-        <GovernanceView latestAnalysisResult={latestAnalysisResult} />
+        <GovernanceView
+          latestAnalysisResult={latestAnalysisResult}
+          latestOperationalResult={latestOperationalResult}
+        />
       )}
     </Shell>
   );

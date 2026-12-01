@@ -432,21 +432,20 @@ def fetch_live_gdelt_headlines(max_records: int = 8, max_retries: int = 3) -> Di
                 delay = backoff_delays[attempt - 1]
                 time.sleep(delay)
 
-    # Graceful fallback to verified GDELT articles matching exact scope
+    # Live providers failed or returned 0 articles: never return synthetic articles in live mode
     now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
-    is_stale, age_days, staleness_warning = check_gdelt_cache_staleness()
     return {
         "success": False,
-        "data_vintage": f"CACHED_FALLBACK (Last Refreshed: {CACHE_LAST_REFRESHED})",
+        "data_vintage": f"GDELT_UNAVAILABLE (UTC: {now_utc})",
         "fetch_timestamp_utc": now_utc,
-        "citation": "GDELT Project 2.0 Document API (Curated Fallback Cache)",
-        "articles": CACHED_GDELT_HEADLINES[:max_records],
+        "citation": "GDELT Project Document 2.0 API (Unavailable)",
+        "articles": [],
         "query": GDELT_SCOPED_QUERY,
-        "message": f"GDELT live API returned 429/timeout after {max_retries} attempts with exponential backoff (1s, 2s, 4s). Error: {last_error}. Served curated benchmark articles matching the exact component query.",
+        "message": f"GDELT live API failed after {max_retries} attempts ({last_error}). No synthetic fallback injected.",
         "attempts_made": max_retries,
-        "cache_last_refreshed": CACHE_LAST_REFRESHED,
-        "is_stale": is_stale,
-        "staleness_warning": staleness_warning
+        "cache_last_refreshed": None,
+        "is_stale": True,
+        "staleness_warning": "GDELT live feed unavailable."
     }
 
 
@@ -519,9 +518,35 @@ def _get_cache_conn() -> sqlite3.Connection:
             source TEXT DEFAULT '',
             provenance_type TEXT DEFAULT 'cached',
             fetched_at TEXT NOT NULL,
-            is_illustrative INTEGER DEFAULT 0
+            is_illustrative INTEGER DEFAULT 0,
+            published_at TEXT DEFAULT '',
+            first_seen_at TEXT DEFAULT '',
+            provider TEXT DEFAULT '',
+            source_domain TEXT DEFAULT '',
+            date_verified INTEGER DEFAULT 0,
+            source_verified INTEGER DEFAULT 0,
+            verification_status TEXT DEFAULT 'unverified',
+            is_synthetic INTEGER DEFAULT 0,
+            article_snippet TEXT DEFAULT ''
         )
     """)
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(headline_cache)").fetchall()
+    }
+    migrations = {
+        "published_at": "TEXT DEFAULT ''",
+        "first_seen_at": "TEXT DEFAULT ''",
+        "provider": "TEXT DEFAULT ''",
+        "source_domain": "TEXT DEFAULT ''",
+        "date_verified": "INTEGER DEFAULT 0",
+        "source_verified": "INTEGER DEFAULT 0",
+        "verification_status": "TEXT DEFAULT 'unverified'",
+        "is_synthetic": "INTEGER DEFAULT 0",
+        "article_snippet": "TEXT DEFAULT ''",
+    }
+    for col, col_def in migrations.items():
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE headline_cache ADD COLUMN {col} {col_def}")
     conn.execute("""
         CREATE INDEX IF NOT EXISTS idx_headline_fetched
         ON headline_cache(fetched_at)
@@ -537,7 +562,7 @@ def _headline_hash(title: str) -> str:
 
 def cache_headlines(articles: List[Dict[str, Any]]) -> int:
     """
-    Writes headlines to SQLite cache with deduplication.
+    Writes non-synthetic headlines to SQLite cache with deduplication.
     Returns count of newly inserted headlines.
     """
     if not articles:
@@ -547,6 +572,8 @@ def cache_headlines(articles: List[Dict[str, Any]]) -> int:
     now_utc = datetime.now(timezone.utc).isoformat()
     try:
         for art in articles:
+            if art.get("is_illustrative") or art.get("is_synthetic"):
+                continue
             title = art.get("title", "").strip()
             if not title:
                 continue
@@ -554,18 +581,30 @@ def cache_headlines(articles: List[Dict[str, Any]]) -> int:
             try:
                 conn.execute(
                     "INSERT OR IGNORE INTO headline_cache "
-                    "(id, title, url, seendate, domain, source, provenance_type, fetched_at, is_illustrative) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(id, title, url, seendate, domain, source, provenance_type, fetched_at, "
+                    "is_illustrative, published_at, first_seen_at, provider, source_domain, "
+                    "date_verified, source_verified, verification_status, is_synthetic, article_snippet) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
-                        hid, title,
-                        art.get("url", ""),
+                        hid,
+                        title,
+                        art.get("original_url") or art.get("url", ""),
                         art.get("seendate", ""),
-                        art.get("domain", ""),
-                        art.get("source", "cached"),
+                        art.get("source_domain") or art.get("domain", ""),
+                        art.get("publisher") or art.get("source", "cached"),
                         art.get("provenance_type", "cached"),
                         now_utc,
-                        1 if art.get("is_illustrative", False) else 0,
-                    )
+                        0,
+                        art.get("published_at") or "",
+                        art.get("first_seen_at") or art.get("seendate") or "",
+                        art.get("provider") or "",
+                        art.get("source_domain") or art.get("domain", ""),
+                        1 if art.get("date_verified") else 0,
+                        1 if art.get("source_verified") else 0,
+                        art.get("verification_status", "unverified"),
+                        0,
+                        art.get("article_snippet") or art.get("description") or "",
+                    ),
                 )
                 if conn.total_changes:
                     inserted += 1
@@ -578,44 +617,78 @@ def cache_headlines(articles: List[Dict[str, Any]]) -> int:
     return inserted
 
 
-def load_cached_headlines(max_records: int = 8, max_age_hours: int = 24) -> List[Dict[str, Any]]:
+def load_cached_headlines(
+    max_records: int = 8,
+    max_age_hours: int = 24,
+    max_age_days: int = 365,
+    verified_only: bool = False,
+) -> List[Dict[str, Any]]:
     """
-    Loads the most recent cached headlines from SQLite, optionally filtering by age.
-    Returns list of headline dicts.
+    Loads the most recent cached headlines from SQLite.
+    When `verified_only=True`, returns only previously validated, non-synthetic
+    records whose `published_at` is within the rolling 365-day window.
     """
+    from src.news_verification import validate_publication_date
+
     conn = _get_cache_conn()
     try:
-        if max_age_hours > 0:
-            cutoff = datetime.now(timezone.utc)
-            # Use a generous cutoff — return any cached data rather than nothing
-            rows = conn.execute(
-                "SELECT title, url, seendate, domain, source, provenance_type, is_illustrative "
-                "FROM headline_cache "
-                "ORDER BY fetched_at DESC LIMIT ?",
-                (max_records,)
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT title, url, seendate, domain, source, provenance_type, is_illustrative "
-                "FROM headline_cache "
-                "ORDER BY fetched_at DESC LIMIT ?",
-                (max_records,)
-            ).fetchall()
+        fetch_limit = max_records * 5 if verified_only else max_records
+        rows = conn.execute(
+            "SELECT title, url, seendate, domain, source, provenance_type, is_illustrative, "
+            "published_at, first_seen_at, provider, source_domain, date_verified, "
+            "source_verified, verification_status, is_synthetic, article_snippet, fetched_at "
+            "FROM headline_cache "
+            "ORDER BY fetched_at DESC LIMIT ?",
+            (fetch_limit,),
+        ).fetchall()
     finally:
         conn.close()
 
-    return [
-        {
-            "title": r[0],
-            "url": r[1],
-            "seendate": r[2],
-            "domain": r[3],
-            "source": r[4],
-            "provenance_type": r[5],
-            "is_illustrative": bool(r[6]),
-        }
-        for r in rows
-    ]
+    results: List[Dict[str, Any]] = []
+    for r in rows:
+        is_illus = bool(r[6])
+        is_synth = bool(r[14]) or is_illus
+        if is_synth:
+            continue
+        pub_at = r[7] or None
+        date_ver = bool(r[11])
+        src_ver = bool(r[12])
+        if verified_only:
+            if not (date_ver and src_ver):
+                continue
+            ok_date, _, _ = validate_publication_date(pub_at)
+            if not ok_date:
+                continue
+
+        results.append(
+            {
+                "title": r[0],
+                "url": r[1],
+                "original_url": r[1],
+                "seendate": r[2],
+                "domain": r[3],
+                "source_domain": r[10] or r[3],
+                "source": r[4],
+                "publisher": r[4],
+                "provenance_type": r[5],
+                "is_illustrative": False,
+                "is_synthetic": False,
+                "published_at": pub_at,
+                "pub_date": pub_at or "Unverified Date",
+                "pubDate": pub_at or "Unverified Date",
+                "first_seen_at": r[8] or None,
+                "provider": r[9] or "SQLite Cache",
+                "date_verified": date_ver,
+                "source_verified": src_ver,
+                "verification_status": "cached_verified" if (date_ver and src_ver) else (r[13] or "unverified"),
+                "article_snippet": r[15] or "",
+                "retrieved_at": r[16] or "",
+            }
+        )
+        if len(results) >= max_records:
+            break
+
+    return results
 
 
 # ── Google News RSS Fallback ──
@@ -668,18 +741,24 @@ def fetch_rss_headlines(max_records: int = 8) -> Dict[str, Any]:
                     continue
 
                 link = link_el.text.strip() if link_el is not None and link_el.text else ""
-                pubdate = pubdate_el.text.strip()[:10] if pubdate_el is not None and pubdate_el.text else ""
-                source_name = source_el.text.strip() if source_el is not None and source_el.text else feed["name"]
+                pubdate = pubdate_el.text.strip() if pubdate_el is not None and pubdate_el.text else ""
+                source_name = source_el.text.strip() if source_el is not None and source_el.text else ""
+                publisher_url = source_el.attrib.get("url", "").strip() if source_el is not None else ""
 
-                articles.append({
-                    "title": title,
-                    "url": link,
-                    "seendate": pubdate,
-                    "domain": source_name,
-                    "source": f"RSS ({feed['name']})",
-                    "provenance_type": "live_rss_feed",
-                    "is_illustrative": False,
-                })
+                from src.news_verification import normalize_and_validate_article
+                normalized = normalize_and_validate_article(
+                    {
+                        "title": title,
+                        "publisher": source_name,
+                        "publisher_url": publisher_url,
+                        "original_url": link,
+                        "published_at": pubdate or None,
+                        "is_synthetic": False,
+                    },
+                    provider="Google News RSS",
+                    resolve_redirects=False,
+                )
+                articles.append(normalized)
 
             if articles:
                 logger.info(f"RSS feed '{feed['name']}' returned {len(articles)} headlines")
@@ -756,7 +835,7 @@ def fetch_headlines_resilient(max_records: int = 8) -> Dict[str, Any]:
             "success": True,
             "data_vintage": f"SQLITE_CACHE (UTC: {now_utc})",
             "fetch_timestamp_utc": now_utc,
-            "citation": "Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing SQLite Headline Cache",
+            "citation": "CounterVerse SQLite Headline Cache",
             "articles": cached,
             "query": GDELT_SCOPED_QUERY,
             "message": f"Served {len(cached)} headlines from SQLite cache.",
@@ -767,7 +846,20 @@ def fetch_headlines_resilient(max_records: int = 8) -> Dict[str, Any]:
             "fallback_tier": "SQLITE_CACHE",
         }
 
-    # Tier 4: Static fallback (always available)
-    logger.warning("All live sources failed. Using static fallback cache.")
-    result["fallback_tier"] = "STATIC_FALLBACK"
-    return result
+    # No synthetic fallback in live feed: return honest empty state
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+    logger.warning("All live sources and SQLite cache empty/unavailable. Returning empty live feed.")
+    return {
+        "success": False,
+        "data_vintage": f"UNAVAILABLE (UTC: {now_utc})",
+        "fetch_timestamp_utc": now_utc,
+        "citation": "No verified live news articles available",
+        "articles": [],
+        "query": GDELT_SCOPED_QUERY,
+        "message": "No verified live news articles are currently available. Please retry later.",
+        "attempts_made": 3,
+        "cache_last_refreshed": None,
+        "is_stale": True,
+        "staleness_warning": "Live news providers unavailable and no verified cached articles within 365 days.",
+        "fallback_tier": "UNAVAILABLE",
+    }

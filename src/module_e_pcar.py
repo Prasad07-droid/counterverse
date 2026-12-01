@@ -626,3 +626,73 @@ def calculate_pcar_custom_bom(
     return metrics
 
 
+def compute_pcar_attribution(
+    scenario_pcar: Dict[str, Any],
+    baseline_pcar: Dict[str, Any],
+    risk_state: str = "confirmed_observed_disruption",
+) -> Dict[str, Any]:
+    """
+    Separate Baseline PCaR (LOW-state model floor), Scenario PCaR,
+    Incremental PCaR relative to baseline, and Event-Attributable PCaR eligibility.
+
+    Preserves all Module D/E distributions and formulas; does not force PCaR to zero
+    on suppressed signals, but prevents baseline model floor from being attributed
+    as event-caused financial loss.
+    """
+    base_mean = round(float(baseline_pcar.get("mean_loss_crore", 0.0)), 2)
+    base_p95 = round(float(baseline_pcar.get("pcar_95_crore", 0.0)), 2)
+    base_p99 = round(float(baseline_pcar.get("pcar_99_crore", 0.0)), 2)
+
+    scen_mean = round(float(scenario_pcar.get("mean_loss_crore", 0.0)), 2)
+    scen_p95 = round(float(scenario_pcar.get("pcar_95_crore", 0.0)), 2)
+    scen_p99 = round(float(scenario_pcar.get("pcar_99_crore", 0.0)), 2)
+
+    inc_mean = round(max(0.0, scen_mean - base_mean), 2)
+    inc_p95 = round(max(0.0, scen_p95 - base_p95), 2)
+    inc_p99 = round(max(0.0, scen_p99 - base_p99), 2)
+
+    if risk_state == "confirmed_observed_disruption":
+        eligible = True
+        attr_mean = inc_mean
+        attr_p95 = inc_p95
+        status = "confirmed_incremental_exposure"
+        label = "Event-Attributable Incremental Exposure (Confirmed Observed Disruption)"
+    elif risk_state == "potential_scenario":
+        eligible = False
+        attr_mean = None
+        attr_p95 = None
+        status = "conditional_potential_scenario"
+        label = "Conditional Scenario Exposure (Unconfirmed — Not Realized Loss)"
+    elif risk_state == "unconfirmed_standalone_scenario":
+        eligible = False
+        attr_mean = None
+        attr_p95 = None
+        status = "standalone_conditional_scenario"
+        label = "Standalone Conditional Scenario Exposure (Not a Verified Observed News Event)"
+    else:
+        eligible = False
+        attr_mean = None
+        attr_p95 = None
+        status = "not_established_suppressed_signal"
+        label = "Not Established (Suppressed Signal — Baseline Model Output Only)"
+
+    return {
+        "risk_state": risk_state,
+        "baseline_mean_loss_crore": base_mean,
+        "baseline_pcar_95_crore": base_p95,
+        "baseline_pcar_99_crore": base_p99,
+        "scenario_mean_loss_crore": scen_mean,
+        "scenario_pcar_95_crore": scen_p95,
+        "scenario_pcar_99_crore": scen_p99,
+        "incremental_mean_loss_crore": inc_mean,
+        "incremental_pcar_95_crore": inc_p95,
+        "incremental_pcar_99_crore": inc_p99,
+        "event_attributable_pcar_eligible": eligible,
+        "event_attributable_mean_loss_crore": attr_mean,
+        "event_attributable_pcar_95_crore": attr_p95,
+        "pcar_attribution_status": status,
+        "pcar_attribution_label": label,
+    }
+
+
+

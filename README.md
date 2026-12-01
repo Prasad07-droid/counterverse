@@ -52,12 +52,13 @@ flowchart LR
 | **Entity Grounding** | NetworkX DiGraph (30 nodes, 69 edges) | Graph-grounded entity verification |
 | **Risk Scoring** | Deterministic 5-factor weighted formula | AlMahri et al. (2026) Section 3.2.5 |
 | **Stochastic Engine** | NumPy Monte Carlo (10K draws) | Production drop distribution |
-| **Financial Engine** | UN Comtrade HS 8542/8112 baselines | Procurement Cost at Risk (PCaR) in ₹ Crore |
-| **Dashboard** | React 18 + Vite + TailwindCSS | 3-view executive decision interface (Executive War Room, Impact & PCaR, Model Governance) |
+| **Financial Engine** | UN Comtrade HS 8542/8112 cached baselines (2022) | Procurement Cost at Risk (PCaR) in ₹ Crore + Custom BOM API |
+| **Operational Engine (Module F)** | Pure `Decimal` day-by-day simulator (`src/module_f_ops_sim.py`) | Inventory conservation, shared-capacity alt sourcing, lead-time arrivals, BOM bottleneck, null-safe Component Value Exposed & OEM Revenue-at-Risk (non-additive with PCaR) |
+| **Dashboard** | React 18 + Vite + TailwindCSS | 3-view executive decision interface (`ExecutiveWarRoom`, `FinancialExposureView`, `GovernanceView`) + optional Module F simulation panel |
 | **Iframe Wrapper** | Streamlit | Optional wrapper in `app/dashboard.py` |
-| **REST API** | FastAPI + Pydantic (11+ endpoints) | Headless enterprise integration & report generation |
+| **REST API** | FastAPI + Pydantic (15+ endpoints) | Headless enterprise integration (`/api/v1/simulate-operations`, `/api/v1/calculate-custom-bom`, etc.) & report generation |
 | **Report Generation** | Raw PDF 1.4 server-side generator | Management decision support report (`/static/reports/*.pdf`) |
-| **News Ingestion** | GDELT 2.0 + RSS + SQLite cache | Resilient multi-source headline feed |
+| **News Ingestion & Verification** | Google News RSS + GDELT 2.0 + `src/news_verification.py` + SQLite cache | 365-day `published_at` window, URL/publisher verification, deduplication, zero synthetic fallback in live mode (returns empty state if providers fail; synthetic scenarios kept separate) |
 | **Persistence** | JSON + SQLite | Graph overlays & headline cache |
 
 ---

@@ -22,6 +22,129 @@ export function isLiveApiConfigured(): boolean {
   return Boolean(BASE_URL);
 }
 
+export type ApiResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string; status?: number };
+
+function getAuthHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const token = window.localStorage?.getItem('counterverse_token');
+    if (token) {
+      return { Authorization: `Bearer ${token}` };
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return {};
+}
+
+function extractApiErrorDetail(body: any, fallbackStatusText: string): string {
+  if (!body) return fallbackStatusText || 'Request failed';
+  if (typeof body.detail === 'string') return body.detail;
+  if (Array.isArray(body.detail)) {
+    return body.detail
+      .map((err: any) => {
+        const loc = Array.isArray(err?.loc) ? err.loc.join('.') : '';
+        const msg = err?.msg || JSON.stringify(err);
+        return loc ? `${loc}: ${msg}` : msg;
+      })
+      .join('; ');
+  }
+  if (typeof body.message === 'string') return body.message;
+  return fallbackStatusText || 'Request failed';
+}
+
+export async function fetchStrict<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  customTimeoutMs?: number
+): Promise<ApiResult<T>> {
+  if (!BASE_URL) {
+    return {
+      ok: false,
+      error: 'Backend API URL is not configured (offline mode). Start the FastAPI server or set VITE_API_URL.',
+    };
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = customTimeoutMs || TIMEOUT_MS;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const url = `${BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    const response = await fetch(url, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+        ...(options.headers || {}),
+      },
+    });
+
+    clearTimeout(timeoutId);
+
+    if (!response.ok) {
+      let errorDetail = `HTTP ${response.status} ${response.statusText}`;
+      try {
+        const errBody = await response.json();
+        errorDetail = extractApiErrorDetail(errBody, errorDetail);
+      } catch {
+        // Non-JSON error body
+      }
+      return { ok: false, error: errorDetail, status: response.status };
+    }
+
+    const data = (await response.json()) as T;
+    return { ok: true, data };
+  } catch (error: any) {
+    clearTimeout(timeoutId);
+    if (error?.name === 'AbortError') {
+      return { ok: false, error: `Request timed out after ${timeoutMs}ms. Ensure backend server is running.` };
+    }
+    return {
+      ok: false,
+      error: error?.message || 'Network error: unable to reach CounterVerse backend.',
+    };
+  }
+}
+
+/**
+ * Call POST /api/v1/calculate-custom-bom to compute enterprise PCaR from a custom BOM.
+ */
+export async function postCalculateCustomBom(payload: {
+  company_name: string;
+  components: Array<{ component_name: string; hs_code: string; annual_spend_crore: number }>;
+  risk_score?: number;
+  mc_samples?: number;
+  ground_against_graph?: boolean;
+  baseline_output_value_crore?: number | null;
+}): Promise<ApiResult<any>> {
+  return fetchStrict<any>(
+    '/api/v1/calculate-custom-bom',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    10000
+  );
+}
+
+/**
+ * Call POST /api/v1/simulate-operations to run deterministic day-by-day inventory simulation.
+ */
+export async function postSimulateOperations(payload: Record<string, any>): Promise<ApiResult<any>> {
+  return fetchStrict<any>(
+    '/api/v1/simulate-operations',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    15000
+  );
+}
+
 async function fetchWithTimeout<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -64,11 +187,18 @@ async function fetchWithTimeout<T>(
  */
 export async function postSignal(
   headline: string,
-  engine: string = 'fast'
+  engine: string = 'fast',
+  articleContext?: Record<string, any> | null,
+  trustedProvenanceId?: string | null
 ): Promise<any | null> {
   return fetchWithTimeout<any>('/api/v1/signal', {
     method: 'POST',
-    body: JSON.stringify({ headline, engine }),
+    body: JSON.stringify({
+      headline,
+      engine,
+      ...(articleContext ? { article_context: articleContext } : {}),
+      ...(trustedProvenanceId ? { trusted_provenance_id: trustedProvenanceId } : {}),
+    }),
   });
 }
 
@@ -76,11 +206,16 @@ export async function postSignal(
  * Call POST /api/v1/simulate to run causal propagation and Monte Carlo draws.
  */
 export async function postSimulate(
-  signal: Record<string, any>
+  signal: Record<string, any>,
+  options?: { company?: string; trusted_provenance_id?: string | null }
 ): Promise<any | null> {
   return fetchWithTimeout<any>('/api/v1/simulate', {
     method: 'POST',
-    body: JSON.stringify(signal),
+    body: JSON.stringify({
+      signal,
+      ...(options?.company ? { company: options.company } : {}),
+      ...(options?.trusted_provenance_id ? { trusted_provenance_id: options.trusted_provenance_id } : {}),
+    }),
   });
 }
 
@@ -122,6 +257,7 @@ export async function postCalculatePcar(payload: {
   risk_score?: number;
   mc_samples?: number;
   custom_baseline_crore?: number;
+  risk_state?: string;
 }): Promise<any | null> {
   return fetchWithTimeout<any>('/api/v1/pcar/calculate', {
     method: 'POST',

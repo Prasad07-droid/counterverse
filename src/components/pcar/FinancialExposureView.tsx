@@ -13,10 +13,11 @@ import {
   Info,
   Loader2
 } from 'lucide-react';
-import { OEMKey, OEMProfile, Currency, ParsedBOM } from '../../types';
+import { OEMKey, OEMProfile, Currency, ParsedBOM, CustomBOMApiResponse } from '../../types';
 import { OEM_PROFILES, CURRENCY_CONFIGS, MACRO_BASELINE_CRORE } from '../../data/mockData';
 import { simulateMonteCarlo, formatCurrencyValue, formatPercentage } from '../../utils/formatters';
-import { postCalculatePcar } from '../../api/client';
+import { parseBomFileContent, CustomBOMComponentInput } from '../../utils/bomParser';
+import { postCalculatePcar, postCalculateCustomBom } from '../../api/client';
 
 interface FinancialExposureViewProps {
   selectedOEM: OEMProfile;
@@ -51,6 +52,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
         company: selectedOEM.name,
         risk_score: 0.65,
         mc_samples: sampleSize,
+        risk_state: 'unconfirmed_standalone_scenario',
       });
       if (res) {
         setBackendPcar(res);
@@ -64,8 +66,11 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
     }
   };
 
-  // Custom BOM state
+  // Custom BOM state (real backend integration)
   const [bomFile, setBomFile] = useState<ParsedBOM | null>(null);
+  const [bomComponents, setBomComponents] = useState<CustomBOMComponentInput[]>([]);
+  const [bomBackendResult, setBomBackendResult] = useState<CustomBOMApiResponse | null>(null);
+  const [isSubmittingBom, setIsSubmittingBom] = useState<boolean>(false);
   const [bomError, setBomError] = useState<string | null>(null);
 
   // Compute Monte Carlo dynamically
@@ -85,32 +90,70 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
     setActiveSeed((prev) => prev + 7);
   };
 
-  // Handle Drag & Drop / File Input
-  const handleFileUpload = (file: File) => {
+  const submitCustomBomToBackend = async (components: CustomBOMComponentInput[]) => {
+    setIsSubmittingBom(true);
     setBomError(null);
-    const validExtensions = ['.csv', '.json'];
-    const hasValidExt = validExtensions.some((ext) => file.name.toLowerCase().endsWith(ext));
+    setBomBackendResult(null);
 
-    if (!hasValidExt) {
-      setBomError('Unsupported file format. Please upload a standard BOM .csv or .json file.');
+    const derivedRiskScore = Math.min(
+      1,
+      Math.max(0.05, Number(((curtailmentPct / 100) * 0.55 + (dependencyPct / 100) * 0.45).toFixed(3)))
+    );
+
+    const res = await postCalculateCustomBom({
+      company_name: selectedOEM.name,
+      components,
+      risk_score: derivedRiskScore,
+      mc_samples: sampleSize,
+      ground_against_graph: true,
+    });
+
+    setIsSubmittingBom(false);
+
+    if (!res.ok) {
+      setBomError(`Backend Custom BOM API failed: ${res.error}`);
       return;
     }
 
-    // In-memory demo parsing
-    const sizeKb = Number((file.size / 1024).toFixed(1));
-    const isJson = file.name.endsWith('.json');
-    const mockComponentCount = isJson ? 48 : 64;
-    const mockCustomPCaR = Math.round(selectedOEM.allocatedBaselineCr * 0.145 * 2.05);
+    setBomBackendResult(res.data as CustomBOMApiResponse);
+  };
 
+  // Handle Drag & Drop / File Input — parses CSV/JSON and calls POST /api/v1/calculate-custom-bom
+  const handleFileUpload = async (file: File) => {
+    setBomError(null);
+    setBomBackendResult(null);
+
+    let text = '';
+    try {
+      text = await file.text();
+    } catch {
+      setBomFile(null);
+      setBomComponents([]);
+      setBomError('Failed to read uploaded file.');
+      return;
+    }
+
+    const parsed = parseBomFileContent(file.name, text);
+    const sizeKb = Number((file.size / 1024).toFixed(1));
+
+    if (!parsed.ok) {
+      setBomFile(null);
+      setBomComponents([]);
+      setBomError(parsed.error);
+      return;
+    }
+
+    setBomComponents(parsed.components);
     setBomFile({
       fileName: file.name,
       fileSizeKb: sizeKb,
       isValid: true,
-      componentCount: mockComponentCount,
-      criticalComponents: 12,
-      calculatedPCaRCrores: mockCustomPCaR,
+      componentCount: parsed.components.length,
+      totalAnnualSpendCrore: Number(parsed.totalSpendCrore.toFixed(2)),
       parsedAt: new Date().toLocaleTimeString(),
     });
+
+    await submitCustomBomToBackend(parsed.components);
   };
 
   // Waterfall steps
@@ -618,7 +661,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
             <span className="font-mono text-[#00c8ff]">.JSON</span>
           </p>
           <p className="text-[11px] text-[#666666] mt-1">
-            Local browser parsing only · Zero external data transmission
+            Parses .CSV / .JSON locally and computes PCaR via POST /api/v1/calculate-custom-bom
           </p>
 
           <input
@@ -642,43 +685,159 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
           </div>
         )}
 
-        {/* Parsed BOM Result Card */}
+        {/* Parsed BOM File Preview & Backend PCaR Result */}
         {bomFile && (
-          <div className="rounded-lg border border-[#00df8f]/30 bg-[#06120e] p-4 text-xs space-y-2">
-            <div className="flex items-center justify-between border-b border-[#00df8f]/20 pb-2">
+          <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-4 text-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a1a1a] pb-2">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 text-[#00df8f]" />
                 <span className="font-semibold text-[#f7f7f7]">{bomFile.fileName}</span>
                 <span className="rounded bg-[#00df8f]/20 px-2 py-0.5 text-[10px] text-[#00df8f]">
-                  Valid Schema
+                  Validated ({bomFile.componentCount} items · {formatCurrencyValue(bomFile.totalAnnualSpendCrore, currency)})
                 </span>
               </div>
-              <span className="text-[#666666]">{bomFile.fileSizeKb} KB</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[#666666]">{bomFile.fileSizeKb} KB</span>
+                <button
+                  type="button"
+                  disabled={isSubmittingBom || bomComponents.length === 0}
+                  onClick={() => submitCustomBomToBackend(bomComponents)}
+                  className="inline-flex items-center gap-1 rounded border border-[#00c8ff]/40 bg-[#00c8ff]/10 px-2.5 py-1 text-[11px] font-medium text-[#00c8ff] hover:bg-[#00c8ff]/20 disabled:opacity-50 transition"
+                >
+                  {isSubmittingBom ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                  <span>{isSubmittingBom ? 'Calculating...' : 'Recalculate via Backend'}</span>
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2 text-[#a5a5a5]">
-              <div>
-                <span>Components Parsed:</span>
-                <strong className="block text-sm text-[#f7f7f7] font-mono mt-0.5">
-                  {bomFile.componentCount}
-                </strong>
-              </div>
-              <div>
-                <span>Single-Source Critical:</span>
-                <strong className="block text-sm text-[#f5a623] font-mono mt-0.5">
-                  {bomFile.criticalComponents}
-                </strong>
-              </div>
-              <div>
-                <span>Calculated Custom PCaR:</span>
-                <strong className="block text-sm text-[#00c8ff] font-mono mt-0.5">
-                  {formatCurrencyValue(bomFile.calculatedPCaRCrores, currency)}
-                </strong>
-            <p className="text-[10px] text-[#a5a5a5] mt-1">
-              Illustrative frontend formula, not calculate_pcar_custom_bom.
-            </p>
-              </div>
+            {/* Row Preview */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead>
+                  <tr className="border-b border-[#1f1f1f] text-[#666666] uppercase">
+                    <th className="py-1.5 px-2">Component</th>
+                    <th className="py-1.5 px-2">HS Code</th>
+                    <th className="py-1.5 px-2 text-right">Annual Spend (Cr)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#181818] font-mono text-[#a5a5a5]">
+                  {bomComponents.slice(0, 5).map((item, idx) => (
+                    <tr key={`${item.component_name}-${idx}`}>
+                      <td className="py-1.5 px-2 text-[#f7f7f7]">{item.component_name}</td>
+                      <td className="py-1.5 px-2">{item.hs_code}</td>
+                      <td className="py-1.5 px-2 text-right">₹{item.annual_spend_crore.toFixed(2)} Cr</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {bomComponents.length > 5 && (
+                <p className="text-[10px] text-[#666666] mt-1">
+                  Showing first 5 of {bomComponents.length} validated BOM line items.
+                </p>
+              )}
             </div>
+
+            {/* Loading State */}
+            {isSubmittingBom && (
+              <div className="flex items-center gap-2 rounded border border-[#1787ff]/30 bg-[#1787ff]/10 p-3 text-[#00c8ff]">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Running backend GraphRAG grounding and Monte Carlo PCaR via POST /api/v1/calculate-custom-bom...</span>
+              </div>
+            )}
+
+            {/* Real Backend Response */}
+            {bomBackendResult && !isSubmittingBom && (
+              <div className="rounded-lg border border-[#00df8f]/30 bg-[#06120e] p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-[#00df8f]/20 pb-2">
+                  <span className="font-semibold text-[#00df8f]">
+                    Backend Custom BOM PCaR Result ({bomBackendResult.company_name})
+                  </span>
+                  <span className="font-mono text-[10px] text-[#a5a5a5]">
+                    v{bomBackendResult.metric_version} · {bomBackendResult.pipeline_time_ms} ms
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[#a5a5a5]">
+                  <div>
+                    <span>BOM Baseline:</span>
+                    <strong className="block text-sm text-[#f7f7f7] font-mono mt-0.5">
+                      {formatCurrencyValue(bomBackendResult.effective_base_crore, currency)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Mean Loss:</span>
+                    <strong className="block text-sm text-[#f7f7f7] font-mono mt-0.5">
+                      {formatCurrencyValue(bomBackendResult.mean_loss_crore, currency)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>95% PCaR:</span>
+                    <strong className="block text-sm text-[#00c8ff] font-mono mt-0.5">
+                      {formatCurrencyValue(bomBackendResult.pcar_95_crore, currency)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>99% PCaR:</span>
+                    <strong className="block text-sm text-[#ee0000] font-mono mt-0.5">
+                      {formatCurrencyValue(bomBackendResult.pcar_99_crore, currency)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px] text-[#a5a5a5] pt-2 border-t border-[#00df8f]/10">
+                  <div>
+                    <span>Extra Procurement Cost (P95): </span>
+                    <strong className="font-mono text-[#f5a623]">
+                      {formatCurrencyValue(bomBackendResult.extra_procurement_cost_p95_crore, currency)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Lost Output Value: </span>
+                    <strong className="font-mono text-[#f7f7f7]">
+                      {bomBackendResult.lost_output_value_p95_crore !== null
+                        ? formatCurrencyValue(bomBackendResult.lost_output_value_p95_crore, currency)
+                        : 'Unavailable (no output baseline supplied)'}
+                    </strong>
+                  </div>
+                </div>
+
+                {bomBackendResult.pcar_attribution && (
+                  <div className="rounded border border-[#223344] bg-[#0a131c] px-3 py-2 text-[11px] text-[#a5a5a5]">
+                    <strong className="text-[#f7f7f7]">
+                      {bomBackendResult.pcar_attribution.pcar_attribution_label}
+                    </strong>
+                    {' · '}
+                    Baseline Floor: ₹{bomBackendResult.pcar_attribution.baseline_pcar_95_crore} Cr
+                    {' · '}
+                    Incremental: ₹{bomBackendResult.pcar_attribution.incremental_pcar_95_crore} Cr
+                    {' · '}
+                    Event-Attributable PCaR: Not Available (Ungrounded Standalone BOM)
+                  </div>
+                )}
+
+                {bomBackendResult.component_grounding && bomBackendResult.component_grounding.length > 0 && (
+                  <div className="pt-2 border-t border-[#00df8f]/10">
+                    <span className="text-[10px] uppercase tracking-wider text-[#666666] block mb-1.5">
+                      GraphRAG Component Grounding
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {bomBackendResult.component_grounding.map((g, idx) => (
+                        <span
+                          key={`${g.component}-${idx}`}
+                          className={`rounded px-2 py-0.5 text-[10px] font-mono border ${
+                            g.graph_verified
+                              ? 'border-[#00df8f]/30 bg-[#00df8f]/10 text-[#00df8f]'
+                              : 'border-[#f5a623]/30 bg-[#f5a623]/10 text-[#f5a623]'
+                          }`}
+                        >
+                          {g.component}: {g.graph_verified ? `Verified (${g.canonical_name})` : 'Unverified'}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

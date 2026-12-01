@@ -677,7 +677,222 @@ JSON:"""
 
 from src.data_sources import sanitize_headline
 
-def extract_signal(headline: str, simulate_delay: bool = True, engine: str = "fast", severity_pct_override: Optional[int] = None, duration_days_override: Optional[int] = None) -> Dict[str, Any]:
+def ground_extracted_claims(
+    signal: Dict[str, Any],
+    source_text: str,
+    article_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Layer 2 Claim Grounding: Verifies extracted entities, locations, companies,
+    and numerical facts (including direction/context) against the original article text.
+    Never invents numerical facts, never treats rubric assumptions as article observations,
+    and never claims independent factual corroboration.
+    """
+    snippet = ""
+    if isinstance(article_context, dict):
+        snippet = str(article_context.get("article_snippet") or "").strip()
+    full_source = f"{source_text} {snippet}".strip()
+    full_lower = full_source.lower()
+
+    claims: List[Dict[str, Any]] = []
+    unsupported_claims: List[str] = []
+
+    # 1. Observed numerical quantities with context/polarity validation
+    observed_numbers: List[str] = []
+    grounded_supply_reduction_pct: Optional[str] = None
+    increase_cues = ("increase", "increased", "rose", "grew", "gain", "gained", "surge", "surged", "up ", "expansion", "expanded")
+    decrease_cues = ("cut", "cutting", "cuts", "decrease", "decreased", "drop", "dropped", "fell", "fall", "reduce", "reduced", "reduction", "shortage", "deficit", "delay", "backlog", "halt")
+
+    for m in re.finditer(
+        r"\b\d+(?:\.\d+)?\s*(?:%|percent\b|weeks?\b|days?\b|months?\b|years?\b|crore\b|million\b|billion\b)",
+        full_source,
+        flags=re.IGNORECASE,
+    ):
+        num_str = m.group(0)
+        start = max(0, m.start() - 45)
+        end = min(len(full_source), m.end() + 45)
+        span = full_source[start:end].strip()
+        span_lower = span.lower()
+
+        is_increase_ctx = any(c in span_lower for c in increase_cues) and not any(c in span_lower for c in decrease_cues)
+        is_pct = "%" in num_str or "percent" in num_str.lower()
+
+        if signal.get("is_disruption", True) and is_pct and is_increase_ctx:
+            reason = "numeric_context_mismatch_increase_vs_disruption"
+            unsupported_claims.append(f"Numeric context mismatch for '{num_str}': {span}")
+            claims.append({
+                "field": "numeric_metric",
+                "extracted_value": num_str,
+                "supporting_text": span,
+                "evidence_span": span,
+                "grounding_status": "unsupported",
+                "rejection_reason": reason,
+            })
+        else:
+            observed_numbers.append(num_str)
+            if is_pct and grounded_supply_reduction_pct is None and any(c in span_lower for c in decrease_cues):
+                grounded_supply_reduction_pct = num_str
+            claims.append({
+                "field": "numeric_metric",
+                "extracted_value": num_str,
+                "supporting_text": span,
+                "evidence_span": span,
+                "grounding_status": "grounded",
+                "rejection_reason": None,
+            })
+
+    # Record rubric-derived severity_pct and duration_days explicitly as model assumptions
+    claims.append({
+        "field": "severity_pct",
+        "extracted_value": signal.get("severity_pct"),
+        "supporting_text": None,
+        "evidence_span": None,
+        "grounding_status": "model_assumption",
+        "rejection_reason": "derived_from_counterverse_rubric_not_article_fact",
+    })
+    claims.append({
+        "field": "duration_days",
+        "extracted_value": signal.get("duration_days"),
+        "supporting_text": None,
+        "evidence_span": None,
+        "grounding_status": "model_assumption",
+        "rejection_reason": "derived_from_counterverse_rubric_not_article_fact",
+    })
+
+    # 2. Observed locations (never treat default "Global" or "None" as observed)
+    raw_regions = signal.get("affected_regions") or []
+    if isinstance(raw_regions, str):
+        raw_regions = [raw_regions]
+    observed_locations: List[str] = []
+    for reg in raw_regions:
+        reg_clean = str(reg).strip()
+        if not reg_clean or reg_clean.lower() in {"global", "none", "unknown"}:
+            claims.append({
+                "field": "location",
+                "extracted_value": None,
+                "supporting_text": None,
+                "evidence_span": None,
+                "grounding_status": "unsupported",
+                "rejection_reason": "location_unspecified_in_article",
+            })
+            continue
+        base_reg = re.sub(r"\s*\(.*?\)", "", reg_clean).strip().lower()
+        matched_kw = None
+        for kw in [base_reg, "us", "u.s.", "united states", "india", "gurugram", "pune", "chennai", "mumbai", "delhi", "china", "shanghai", "beijing", "japan", "kyushu", "tokyo", "south korea", "korea", "busan", "seoul"]:
+            if kw == base_reg or (
+                (base_reg == "united states" and kw in ("us", "u.s.", "united states"))
+                or (base_reg == "india" and kw in ("india", "gurugram", "pune", "chennai", "mumbai", "delhi"))
+                or (base_reg == "china" and kw in ("china", "shanghai", "beijing"))
+                or (base_reg == "japan" and kw in ("japan", "kyushu", "tokyo"))
+                or (base_reg == "south korea" and kw in ("south korea", "korea", "busan", "seoul"))
+            ):
+                m_loc = re.search(r"\b" + re.escape(kw) + r"\b", full_source, flags=re.IGNORECASE)
+                if m_loc:
+                    matched_kw = m_loc.group(0)
+                    break
+        if matched_kw:
+            observed_locations.append(reg_clean)
+            claims.append({
+                "field": "location",
+                "extracted_value": reg_clean,
+                "supporting_text": full_source,
+                "evidence_span": matched_kw,
+                "grounding_status": "grounded",
+                "rejection_reason": None,
+            })
+        else:
+            unsupported_claims.append(f"Unsupported location: '{reg_clean}'")
+            claims.append({
+                "field": "location",
+                "extracted_value": reg_clean,
+                "supporting_text": None,
+                "evidence_span": None,
+                "grounding_status": "unsupported",
+                "rejection_reason": "location_not_found_in_article_text",
+            })
+
+    # 3. Observed companies
+    raw_companies = signal.get("companies") or []
+    observed_companies: List[str] = []
+    for comp in raw_companies:
+        c_str = str(comp).strip()
+        if not c_str:
+            continue
+        m_comp = re.search(r"\b" + re.escape(c_str) + r"\b", full_source, flags=re.IGNORECASE)
+        if m_comp:
+            observed_companies.append(c_str)
+            claims.append({
+                "field": "company",
+                "extracted_value": c_str,
+                "supporting_text": full_source,
+                "evidence_span": m_comp.group(0),
+                "grounding_status": "grounded",
+                "rejection_reason": None,
+            })
+        else:
+            unsupported_claims.append(f"Unsupported company: '{c_str}'")
+            claims.append({
+                "field": "company",
+                "extracted_value": c_str,
+                "supporting_text": None,
+                "evidence_span": None,
+                "grounding_status": "unsupported",
+                "rejection_reason": "company_not_found_in_article_text",
+            })
+
+    from src.news_verification import (
+        classify_event_occurrence,
+        classify_event_polarity,
+        classify_geographic_relevance,
+    )
+    polarity_info = classify_event_polarity(source_text, snippet)
+    occurrence_info = classify_event_occurrence(source_text, snippet)
+    geo_info = classify_geographic_relevance(source_text, snippet)
+
+    return {
+        "extraction_scope": "headline_and_snippet" if snippet else "headline_only",
+        "event_polarity": polarity_info["event_polarity"],
+        "polarity_supporting_text": polarity_info["supporting_text"],
+        "polarity_confidence": polarity_info["polarity_confidence"],
+        "polarity_confidence_label": polarity_info["polarity_confidence_label"],
+        "polarity_needs_human_review": polarity_info["needs_human_review"],
+        "polarity_reason": polarity_info["polarity_reason"],
+        "occurrence_type": occurrence_info["occurrence_type"],
+        "occurrence_supporting_text": occurrence_info["supporting_text"],
+        "occurrence_confidence": occurrence_info["occurrence_confidence"],
+        "occurrence_needs_human_review": occurrence_info["needs_human_review"],
+        "event_geography": geo_info["event_geography"],
+        "counterverse_scope_relevance": geo_info["counterverse_scope_relevance"],
+        "geographic_relevance": geo_info["geographic_relevance"],
+        "geographic_supporting_text": geo_info["geographic_supporting_text"],
+        "geographic_reason": geo_info["geographic_reason"],
+        "geographic_confidence": geo_info["geographic_confidence"],
+        "observed_numbers": observed_numbers,
+        "observed_numeric_supply_reduction_pct": grounded_supply_reduction_pct,
+        "observed_locations": observed_locations,
+        "location_verified": len(observed_locations) > 0,
+        "observed_companies": observed_companies,
+        "claims": claims,
+        "rubric_parameters_are_model_assumptions": True,
+        "claim_grounding_verified": len(unsupported_claims) == 0,
+        "independently_corroborated": False,
+        "unsupported_claims": unsupported_claims,
+        "source_metadata": {
+            "publisher": article_context.get("publisher") if isinstance(article_context, dict) else None,
+            "published_at": article_context.get("published_at") if isinstance(article_context, dict) else None,
+            "original_url": article_context.get("original_url") if isinstance(article_context, dict) else None,
+        },
+    }
+
+
+def extract_signal(
+    headline: str,
+    simulate_delay: bool = True,
+    engine: str = "fast",
+    severity_pct_override: Optional[int] = None,
+    duration_days_override: Optional[int] = None,
+    article_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
     Extracts structured disruption signal from a news headline.
 
@@ -890,19 +1105,112 @@ def extract_signal(headline: str, simulate_delay: bool = True, engine: str = "fa
         "summary": f"{disruption_type} disruption detected in {region} impacting {component} with estimated severity Level {severity}/3 ({int(confidence * 100)}% SLM confidence).",
         "engine": "Fast Deterministic Parser"
     }
+    cg = ground_extracted_claims(result, text, article_context=article_context)
+    result["claim_grounding"] = cg
+
+    # Propagate claim-grounding semantics into signal flags so non-disruptive,
+    # mitigating, out-of-scope, or contradictory numeric reports do not trigger
+    # false HIGH disruption risk downstream.
+    event_polarity = cg.get("event_polarity", "uncertain")
+    occurrence_type = cg.get("occurrence_type", "unknown")
+    scope_relevance = cg.get("counterverse_scope_relevance", "Unknown")
+    has_numeric_increase_mismatch = any(
+        c.get("rejection_reason") == "numeric_context_mismatch_increase_vs_disruption"
+        for c in (cg.get("claims") or [])
+    )
+
+    result["event_polarity"] = event_polarity
+    result["occurrence_type"] = occurrence_type
+    result["counterverse_scope_relevance"] = scope_relevance
+    result["outside_counterverse_scope"] = (scope_relevance == "Outside scope")
+
+    if event_polarity in ("mitigating", "neutral"):
+        result["is_disruption"] = False
+        result["disruption_type"] = "None"
+        result["severity"] = 0
+        result["severity_pct"] = severity_pct_override if severity_pct_override is not None else 0
+        result["duration_days"] = duration_days_override if duration_days_override is not None else 0
+        result["lead_time_weeks"] = 0
+        result["propagation_status"] = "suppressed_non_disruptive"
+        result["requires_human_confirmation"] = False
+        result["confidence_reason"] = (
+            f"Suppressed disruption propagation: event_polarity='{event_polarity}' "
+            f"({cg.get('polarity_reason', '')})."
+        )
+        result["summary"] = (
+            f"Non-disruptive ({event_polarity}) event in {region}: no active supply disruption propagated."
+        )
+    elif has_numeric_increase_mismatch and event_polarity != "adverse":
+        result["is_disruption"] = False
+        result["disruption_type"] = "None"
+        result["severity"] = 0
+        result["severity_pct"] = severity_pct_override if severity_pct_override is not None else 0
+        result["duration_days"] = duration_days_override if duration_days_override is not None else 0
+        result["lead_time_weeks"] = 0
+        result["propagation_status"] = "suppressed_contradictory_numeric"
+        result["requires_human_confirmation"] = True
+        result["confidence_reason"] = (
+            "Suppressed disruption propagation: numeric percentage describes production/supply increase "
+            "rather than a supply reduction, with no adverse disruption cue."
+        )
+        result["summary"] = (
+            "Contradictory numeric evidence (supply/output increase) suppressed from disruption propagation."
+        )
+    elif scope_relevance == "Outside scope":
+        result["is_disruption"] = False
+        result["disruption_type"] = "None"
+        result["severity"] = 0
+        result["severity_pct"] = severity_pct_override if severity_pct_override is not None else 0
+        result["duration_days"] = duration_days_override if duration_days_override is not None else 0
+        result["lead_time_weeks"] = 0
+        result["propagation_status"] = "suppressed_outside_scope"
+        result["requires_human_confirmation"] = False
+        result["confidence_reason"] = (
+            f"Suppressed India automotive propagation: counterverse_scope_relevance='Outside scope' "
+            f"({cg.get('geographic_reason', '')})."
+        )
+        result["summary"] = (
+            f"Event classified outside CounterVerse India automotive scope ({cg.get('event_geography', 'Unknown')})."
+        )
+    elif occurrence_type in ("potential", "forecast"):
+        result["propagation_status"] = "potential_what_if_unconfirmed"
+        result["requires_human_confirmation"] = True
+    else:
+        result["propagation_status"] = (
+            "confirmed_observed_disruption"
+            if occurrence_type == "observed" and event_polarity == "adverse"
+            else "unconfirmed_review_recommended"
+        )
+        result["requires_human_confirmation"] = bool(
+            cg.get("polarity_needs_human_review") or cg.get("occurrence_needs_human_review")
+        )
 
     logger.info(f"Disruption signal extracted successfully: {result['disruption_type']} ({result['component']})")
     return result
 
 
-def extract_signal_fast(headline: str, severity_pct_override: Optional[int] = None, duration_days_override: Optional[int] = None) -> Dict[str, Any]:
+def extract_signal_fast(
+    headline: str,
+    severity_pct_override: Optional[int] = None,
+    duration_days_override: Optional[int] = None,
+    article_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
     Fast deterministic rule-based signal extraction without SLM/GPU.
     Conforms strictly to the Appendix A2 JSON schema.
     """
-    res = extract_signal(headline, simulate_delay=False, engine="fast", severity_pct_override=severity_pct_override, duration_days_override=duration_days_override)
+    res = extract_signal(
+        headline,
+        simulate_delay=False,
+        engine="fast",
+        severity_pct_override=severity_pct_override,
+        duration_days_override=duration_days_override,
+        article_context=article_context,
+    )
     if "affected_node" not in res:
         res.update(_map_fast_params(headline, res.get("severity", 2), is_disruption=res.get("is_disruption", True), severity_pct_override=severity_pct_override, duration_days_override=duration_days_override))
+    if "claim_grounding" not in res:
+        res["claim_grounding"] = ground_extracted_claims(res, headline, article_context=article_context)
     return res
 
 

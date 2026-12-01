@@ -94,9 +94,12 @@ def test_gdelt_429_backoff_and_fallback_to_rss(monkeypatch):
 
 # ── 2. Timeout Fallback to SQLite Cache ──
 
-def test_timeout_fallback_to_sqlite(monkeypatch):
-    """When GDELT and RSS timeout, fetch_headlines_resilient serves from SQLite cache."""
-    # Pre-seed cache with test articles
+def test_timeout_fallback_to_sqlite(monkeypatch, tmp_path):
+    """When GDELT and RSS timeout, fetch_headlines_resilient serves from an isolated SQLite cache."""
+    isolated_db = tmp_path / "test_headline_cache.db"
+    monkeypatch.setattr("src.data_sources._CACHE_DB_PATH", isolated_db)
+
+    # Pre-seed isolated cache with test articles
     test_articles = [
         {
             "title": "Unique Cache Test Headline 2026",
@@ -123,8 +126,9 @@ def test_timeout_fallback_to_sqlite(monkeypatch):
 
 # ── 3. SQLite Cache Headline Deduplication ──
 
-def test_sqlite_cache_deduplication():
+def test_sqlite_cache_deduplication(monkeypatch, tmp_path):
     """Duplicate headlines must be ignored by the SQLite cache."""
+    monkeypatch.setattr("src.data_sources._CACHE_DB_PATH", tmp_path / "test_dedup_cache.db")
     duplicate_articles = [
         {
             "title": "Duplicate Gallium Supply Crisis Headline",

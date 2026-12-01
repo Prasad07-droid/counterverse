@@ -15,8 +15,10 @@ Launch:
   uvicorn api.main:app --host 0.0.0.0 --port 8000
 """
 
+import hashlib
 import os
 import json
+import secrets
 import sys
 import uuid
 import logging
@@ -63,12 +65,14 @@ except ImportError:
     _SLOWAPI_AVAILABLE = False
 
 try:
-    from src.metrics import PROMETHEUS_AVAILABLE, RISK_SCORE_GAUGE, PCAR_GAUGE
+    from src.metrics import PROMETHEUS_AVAILABLE, RISK_SCORE_GAUGE, PCAR_GAUGE, alert_slack, alert_teams
     from prometheus_client import make_asgi_app as _make_metrics_app
 except ImportError:
     PROMETHEUS_AVAILABLE = False
     RISK_SCORE_GAUGE = PCAR_GAUGE = None
     _make_metrics_app = None
+    def alert_slack(message: str, level: str = "info") -> bool: return False
+    def alert_teams(message: str, level: str = "info") -> bool: return False
 
 # ── Path setup ──
 _API_DIR = Path(__file__).resolve().parent
@@ -104,10 +108,15 @@ from src.module_e_pcar import (
     calculate_pcar,
     calculate_pcar_by_company,
     calculate_pcar_custom_bom,
+    compute_pcar_attribution,
     OEM_PROFILES,
     SUPPORTED_OEM_COMPANIES,
     METRIC_VERSION,
     PCAR_ASSUMPTIONS,
+)
+from src.module_f_ops_sim import (
+    OperationalSimulationRequest,
+    simulate_operations,
 )
 from src.data_sources import (
     SOURCED_HS8542_BASELINE_CRORE,
@@ -174,6 +183,10 @@ class HeadlineRequest(BaseModel):
         le=90,
         description="Optional extracted duration-days override; omitted preserves current behavior",
     )
+    trusted_provenance_id: Optional[str] = Field(
+        default=None,
+        description="Optional server-issued provenance ID from human-officer confirmation or corroborated workflow",
+    )
 
 class HeadlineResponse(BaseModel):
     """Response for /analyze-headline."""
@@ -183,8 +196,14 @@ class HeadlineResponse(BaseModel):
     grounding: Dict[str, Any]
     risk_score: float
     risk_label: str
+    risk_state: str = "confirmed_observed_disruption"
+    risk_state_label: str = "Confirmed Observed Disruption"
+    confirmed_alert_eligible: bool = True
+    confirmed_disruption_count_eligible: bool = True
+    requires_human_confirmation: bool = False
     csco_directive: str
     pcar_metrics: Dict[str, Any]
+    pcar_attribution: Optional[Dict[str, Any]] = None
     pipeline_time_ms: float
 
 class SimulateRequest(BaseModel):
@@ -221,6 +240,38 @@ class PcarRequest(BaseModel):
         ge=0.0,
         description="Optional output-value baseline in Crore INR; omitted means lost-output metrics are unavailable"
     )
+    risk_state: Optional[str] = Field(
+        default=None,
+        description="Optional semantic risk state: confirmed_observed_disruption | potential_scenario | suppressed_signal | unconfirmed_standalone_scenario"
+    )
+    signal_confirmed_observed: bool = Field(
+        default=False,
+        description="Deprecated/ignored for authorization; confirmation requires server-side validated_signal_id"
+    )
+    validated_signal_id: Optional[str] = Field(
+        default=None,
+        description="Server-issued ID from /api/v1/simulate for a validated confirmed observed disruption"
+    )
+    headline: Optional[str] = Field(
+        default=None,
+        description="Optional event headline for token event-binding verification"
+    )
+    random_seed: int = Field(
+        default=42,
+        description="Monte Carlo random seed (bound to validated token when confirming attribution)"
+    )
+    component: Optional[str] = Field(
+        default=None,
+        description="Optional component identity for token binding verification"
+    )
+    disruption_type: Optional[str] = Field(
+        default=None,
+        description="Optional disruption type for token binding verification"
+    )
+    bom_components: Optional[List[Dict[str, Any]]] = Field(
+        default=None,
+        description="Optional BOM component list for token binding verification"
+    )
 
 class PcarResponse(BaseModel):
     """Response for /calculate-pcar."""
@@ -242,6 +293,7 @@ class PcarResponse(BaseModel):
     data_provenance: Optional[Dict[str, Any]] = None
     metric_version: str = "2.0.0"
     assumptions: Optional[Dict[str, Any]] = None
+    pcar_attribution: Optional[Dict[str, Any]] = None
     pipeline_time_ms: float
 
 class BOMComponentItem(BaseModel):
@@ -283,6 +335,7 @@ class CustomBOMResponse(BaseModel):
     data_provenance: Optional[Dict[str, Any]] = None
     metric_version: str = "2.0.0"
     assumptions: Optional[Dict[str, Any]] = None
+    pcar_attribution: Optional[Dict[str, Any]] = None
     pipeline_time_ms: float
 
 class HeadlinesResponse(BaseModel):
@@ -293,6 +346,7 @@ class HeadlinesResponse(BaseModel):
     is_stale: bool = False
     staleness_warning: Optional[str] = None
     citation: Optional[str] = None
+    message: Optional[str] = None
     total_headlines: int
     articles: List[Dict[str, Any]]
     sources_status: Dict[str, Any]
@@ -484,7 +538,7 @@ async def analyze_headline(req: HeadlineRequest):
     probabilities = simulate_causal_impact(signal)
     mc_result = run_monte_carlo(probabilities, n_samples=req.mc_samples)
 
-    # 5. PCaR calculation
+    # 5. PCaR calculation & baseline attribution
     macro_pcar = calculate_pcar(mc_result, company_name="Entire Indian Automotive Industry")
     if req.company in ("Macro (aggregate)", "Entire Indian Automotive Industry"):
         pcar_metrics = _sanitize_pcar(macro_pcar)
@@ -494,6 +548,21 @@ async def analyze_headline(req: HeadlineRequest):
             pcar_metrics = _sanitize_pcar(company_pcar)
         except (ValueError, KeyError):
             pcar_metrics = _sanitize_pcar(calculate_pcar(mc_result, company_name=req.company))
+
+    prov_entry = _verify_trusted_provenance(req.trusted_provenance_id, req.headline)
+    trust_info = _enforce_evidence_trust_boundary(risk_result, prov_entry, grounding, risk_score)
+    risk_state = trust_info["risk_state"]
+    risk_state_label = trust_info["risk_state_label"]
+    confirmed_alert_eligible = trust_info["confirmed_alert_eligible"]
+    confirmed_disruption_count_eligible = trust_info["confirmed_disruption_count_eligible"]
+    requires_human_confirmation = trust_info["requires_human_confirmation"]
+
+    baseline_pcar = _compute_baseline_pcar(
+        company_name=req.company,
+        n_samples=req.mc_samples,
+        random_seed=42,
+    )
+    pcar_attribution = compute_pcar_attribution(pcar_metrics, baseline_pcar, risk_state=risk_state)
 
     # 6. CSCO directive
     mean_crore = float(pcar_metrics.get("mean_loss_crore", pcar_metrics.get("pcar_mean_crore", 0.0)))
@@ -505,6 +574,16 @@ async def analyze_headline(req: HeadlineRequest):
 
     elapsed_ms = (time.perf_counter() - t0) * 1000
 
+    # Optional opt-in high-risk alerting (never blocks pipeline, gated by confirmed_alert_eligible)
+    _dispatch_high_risk_alert(
+        req.headline,
+        risk_score,
+        risk_label,
+        req.company,
+        mean_crore,
+        confirmed_alert_eligible=confirmed_alert_eligible,
+    )
+
     return HeadlineResponse(
         headline=req.headline,
         engine_used=engine_used,
@@ -512,8 +591,14 @@ async def analyze_headline(req: HeadlineRequest):
         grounding=grounding,
         risk_score=round(risk_score, 4),
         risk_label=risk_label,
+        risk_state=risk_state,
+        risk_state_label=risk_state_label,
+        confirmed_alert_eligible=confirmed_alert_eligible,
+        confirmed_disruption_count_eligible=confirmed_disruption_count_eligible,
+        requires_human_confirmation=requires_human_confirmation,
         csco_directive=csco_directive,
         pcar_metrics=pcar_metrics,
+        pcar_attribution=pcar_attribution,
         pipeline_time_ms=round(elapsed_ms, 1),
     )
 
@@ -521,6 +606,72 @@ async def analyze_headline(req: HeadlineRequest):
 class SignalExtractionRequest(BaseModel):
     headline: str = Field(..., min_length=5, max_length=500)
     engine: str = Field(default="fast")
+    article_context: Optional[Dict[str, Any]] = None
+    trusted_provenance_id: Optional[str] = None
+
+
+class SignalConfirmRequest(BaseModel):
+    headline: str = Field(..., min_length=5, max_length=500)
+    justification: Optional[str] = Field(default="Authorized officer confirmation")
+    source_evidence: Optional[str] = Field(default=None, description="Corroborating source URL or document reference")
+    article_context: Optional[Dict[str, Any]] = None
+
+
+@app.post("/api/v1/signal/confirm", tags=["Pipeline"])
+async def confirm_signal_provenance_endpoint(
+    req: SignalConfirmRequest,
+    user: dict = Depends(require_roles("admin", "officer")),
+):
+    """
+    Explicitly validate and register a human-confirmed headline provenance record (admin/officer RBAC only).
+    Rejects mitigating, neutral, potential, forecast, historical, uncertain, outside-scope, or ungrounded signals.
+    """
+    sig = extract_signal_fast(req.headline, article_context=req.article_context) if extract_signal_fast else _fallback_signal(req.headline)
+    sig["headline"] = req.headline
+    grounding = ground_entities(sig)
+    risk_res = calculate_deterministic_risk_score(sig)
+
+    if (
+        not sig.get("is_disruption", False)
+        or risk_res.get("risk_state") != "confirmed_observed_disruption"
+        or risk_res.get("event_polarity") != "adverse"
+        or risk_res.get("occurrence_type") != "observed"
+        or risk_res.get("outside_counterverse_scope")
+        or risk_res.get("requires_human_confirmation")
+        or (grounding.get("summary") or {}).get("verified_count", 0) < 1
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Signal is ineligible for confirmed disruption status "
+                f"(risk_state={risk_res.get('risk_state')}, polarity={risk_res.get('event_polarity')}, "
+                f"occurrence={risk_res.get('occurrence_type')}, scope={risk_res.get('counterverse_scope_relevance')})."
+            ),
+        )
+
+    confirmed_at = datetime.now(timezone.utc).isoformat()
+    confirmed_by = str(user.get("sub") or "officer")
+    prov_id = register_trusted_article_record(
+        title=req.headline,
+        source_type="human_officer_confirmed",
+        publisher="Authorized Officer Review",
+        published_at=confirmed_at,
+        independently_corroborated=True,
+        confirmed_by=confirmed_by,
+        confirmation_timestamp=confirmed_at,
+        source_evidence=req.source_evidence or req.justification or "",
+        disruption_type=str(sig.get("disruption_type") or ""),
+        component=str(sig.get("component") or ""),
+    )
+    return {
+        "trusted_provenance_id": prov_id,
+        "signal_provenance": "human_officer_confirmed",
+        "headline": req.headline,
+        "confirmed_by": confirmed_by,
+        "confirmation_timestamp": confirmed_at,
+        "source_evidence": req.source_evidence or req.justification,
+        "event_fingerprint": _event_fingerprint(req.headline, str(sig.get("disruption_type") or ""), str(sig.get("component") or "")),
+    }
 
 
 @app.post("/api/v1/signal", tags=["Pipeline"], dependencies=[Depends(require_authenticated)])
@@ -530,19 +681,26 @@ async def extract_signal_endpoint(req: SignalExtractionRequest):
     """
     if req.engine == "slm" and SLM_AVAILABLE:
         try:
-            signal = extract_signal(req.headline, engine="slm")
+            signal = extract_signal(req.headline, engine="slm", article_context=req.article_context)
         except Exception:
-            signal = extract_signal_fast(req.headline) if extract_signal_fast else _fallback_signal(req.headline)
+            signal = extract_signal_fast(req.headline, article_context=req.article_context) if extract_signal_fast else _fallback_signal(req.headline)
     elif extract_signal_fast:
-        signal = extract_signal_fast(req.headline)
+        signal = extract_signal_fast(req.headline, article_context=req.article_context)
     else:
         signal = _fallback_signal(req.headline)
 
     grounding = ground_entities(signal)
+    prov_entry = _verify_trusted_provenance(req.trusted_provenance_id, req.headline)
+    signal_provenance = prov_entry["source_type"] if prov_entry else "caller_supplied_text"
+    trusted_id = req.trusted_provenance_id if prov_entry else None
+    signal["signal_provenance"] = signal_provenance
+    signal["trusted_provenance_id"] = trusted_id
     return {
         "signal": _safe_dict(signal),
         "grounding": grounding,
         "engine_used": req.engine,
+        "signal_provenance": signal_provenance,
+        "trusted_provenance_id": trusted_id,
     }
 
 
@@ -568,6 +726,56 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
     mc_result = run_monte_carlo(probabilities, n_samples=mc_samples, random_seed=seed)
 
     pcar_macro = calculate_pcar(mc_result, company_name="Entire Indian Automotive Industry", random_seed=seed)
+    baseline_pcar = _compute_baseline_pcar(
+        company_name="Entire Indian Automotive Industry",
+        n_samples=mc_samples,
+        random_seed=seed,
+    )
+
+    prov_id = signal_payload.get("trusted_provenance_id") or sig.get("trusted_provenance_id")
+    headline_str = str(sig.get("headline") or "")
+    prov_entry = _verify_trusted_provenance(prov_id, headline_str)
+    sig_grounding = sig.get("grounding") or ground_entities(sig)
+
+    trust_info = _enforce_evidence_trust_boundary(risk_result, prov_entry, sig_grounding, risk_score)
+    risk_state = trust_info["risk_state"]
+    risk_state_label = trust_info["risk_state_label"]
+    confirmed_alert_eligible = trust_info["confirmed_alert_eligible"]
+    confirmed_disruption_count_eligible = trust_info["confirmed_disruption_count_eligible"]
+    requires_human_confirmation = trust_info["requires_human_confirmation"]
+    confirmation_eligible = trust_info["confirmation_eligible"]
+
+    pcar_attribution = compute_pcar_attribution(pcar_macro, baseline_pcar, risk_state=risk_state)
+
+    validated_signal_id = None
+    bound_company = str(
+        signal_payload.get("company")
+        or signal_payload.get("target_oem")
+        or sig.get("company")
+        or "Entire Indian Automotive Industry"
+    )
+    req_custom_base = signal_payload.get("custom_baseline_crore")
+    req_output_val = signal_payload.get("baseline_output_value_crore")
+    req_bom = signal_payload.get("bom_components")
+
+    if confirmation_eligible:
+        validated_signal_id = _register_validated_signal(
+            risk_score=round(risk_score, 4),
+            risk_state=risk_state,
+            headline=headline_str,
+            disruption_type=str(sig.get("disruption_type") or ""),
+            component=str(sig.get("component") or ""),
+            bound_company=bound_company,
+            mc_samples=mc_samples,
+            random_seed=seed,
+            custom_baseline_crore=req_custom_base,
+            baseline_output_value_crore=req_output_val,
+            bom_components=req_bom,
+            confirmed_by=str(prov_entry.get("confirmed_by") or "") if prov_entry else "",
+            confirmation_timestamp=str(prov_entry.get("confirmation_timestamp") or "") if prov_entry else "",
+            provenance_source_type=str(prov_entry.get("source_type") or "") if prov_entry else "",
+        )
+
     directive_result = compute_cost_adjusted_recommendation(
         risk_score=risk_score,
         pcar_mean_crore=float(pcar_macro.get("mean_loss_crore", 0.0)),
@@ -576,6 +784,15 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
     return {
         "risk_score": round(risk_score, 4),
         "risk_label": risk_label,
+        "risk_state": risk_state,
+        "risk_state_label": risk_state_label,
+        "confirmed_alert_eligible": confirmed_alert_eligible,
+        "confirmed_disruption_count_eligible": confirmed_disruption_count_eligible,
+        "requires_human_confirmation": requires_human_confirmation,
+        "provenance_verified": confirmation_eligible,
+        "signal_provenance": prov_entry["source_type"] if prov_entry else "caller_supplied_text",
+        "independently_corroborated": bool(prov_entry.get("independently_corroborated")) if prov_entry else False,
+        "validated_signal_id": validated_signal_id,
         "risk_result": _safe_dict(risk_result),
         "factor_breakdown": risk_result.get("breakdown", {}),
         "probabilities": {k: v for k, v in probabilities.items() if not k.startswith("_") and not isinstance(v, dict)},
@@ -590,6 +807,7 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
             "random_seed": seed,
         },
         "pcar": _sanitize_pcar(pcar_macro),
+        "pcar_attribution": pcar_attribution,
         "csco_directive": directive_result.get("recommendation", "Maintain Standard Operations"),
         "metric_version": pcar_macro.get("metric_version", METRIC_VERSION),
         "assumptions": pcar_macro.get("assumptions"),
@@ -666,11 +884,13 @@ async def calculate_pcar_endpoint(req: PcarRequest):
     t0 = time.perf_counter()
 
     # Build minimal signal for the requested risk score
+    is_suppressed_req = (req.risk_score == 0.0) or (req.risk_state == "suppressed_signal")
     synthetic_signal = {
+        "is_disruption": not is_suppressed_req,
         "event_type": "supply_disruption",
-        "severity": max(1, min(5, int(req.risk_score * 5) + 1)),
-        "duration_days": 60,
-        "recovery_time_days": 45,
+        "severity": 0 if is_suppressed_req else max(1, min(5, int(req.risk_score * 5) + 1)),
+        "duration_days": 0 if is_suppressed_req else 60,
+        "recovery_time_days": 0 if is_suppressed_req else 45,
         "affected_regions": ["China"],
         "component": "Integrated Circuits",
         "impacted_industries": ["Automotive"],
@@ -678,7 +898,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
     }
 
     probabilities = simulate_causal_impact(synthetic_signal)
-    mc_result = run_monte_carlo(probabilities, n_samples=req.mc_samples)
+    mc_result = run_monte_carlo(probabilities, n_samples=req.mc_samples, random_seed=req.random_seed)
 
     baseline = req.custom_baseline_crore or SOURCED_HS8542_BASELINE_CRORE
 
@@ -688,6 +908,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
             baseline_revenue_crore=baseline,
             company_name="Entire Indian Automotive Industry",
             baseline_output_value_crore=req.baseline_output_value_crore,
+            random_seed=req.random_seed,
         )
     else:
         macro_pcar = calculate_pcar(
@@ -695,6 +916,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
             baseline_revenue_crore=baseline,
             company_name="Entire Indian Automotive Industry",
             baseline_output_value_crore=req.baseline_output_value_crore,
+            random_seed=req.random_seed,
         )
         try:
             pcar = calculate_pcar_by_company(req.company, macro_pcar)
@@ -705,6 +927,58 @@ async def calculate_pcar_endpoint(req: PcarRequest):
             )
 
     elapsed_ms = (time.perf_counter() - t0) * 1000
+    baseline_pcar = _compute_baseline_pcar(
+        company_name=req.company,
+        n_samples=req.mc_samples,
+        random_seed=req.random_seed,
+        baseline_revenue_crore=baseline,
+        baseline_output_value_crore=req.baseline_output_value_crore,
+    )
+    reg_entry = _VALIDATED_SIGNAL_REGISTRY.get(req.validated_signal_id) if req.validated_signal_id else None
+    now_ts = time.time()
+    token_headline_ok = (
+        req.headline is None
+        or (reg_entry is not None and req.headline.strip().lower() == str(reg_entry.get("headline", "")).strip().lower())
+    )
+    token_component_ok = (
+        req.component is None
+        or (reg_entry is not None and req.component.strip().lower() == str(reg_entry.get("component", "")).strip().lower())
+    )
+    token_disruption_ok = (
+        req.disruption_type is None
+        or (reg_entry is not None and req.disruption_type.strip().lower() == str(reg_entry.get("disruption_type", "")).strip().lower())
+    )
+    req_bom_fp = _bom_fingerprint(req.bom_components)
+    token_bom_ok = (
+        reg_entry is not None and req_bom_fp == str(reg_entry.get("bom_fingerprint", "default_comtrade_hs8542"))
+    )
+    if req.risk_state == "suppressed_signal":
+        effective_risk_state = "suppressed_signal"
+    elif req.risk_state == "potential_scenario":
+        effective_risk_state = "potential_scenario"
+    elif (
+        req.risk_state == "confirmed_observed_disruption"
+        and reg_entry is not None
+        and not reg_entry.get("consumed", False)
+        and now_ts <= float(reg_entry.get("expires_at", 0.0))
+        and reg_entry.get("risk_state") == "confirmed_observed_disruption"
+        and abs(float(reg_entry.get("risk_score", -1.0)) - float(req.risk_score)) < 1e-3
+        and reg_entry.get("bound_company") == req.company
+        and int(reg_entry.get("mc_samples", -1)) == int(req.mc_samples)
+        and int(reg_entry.get("random_seed", -1)) == int(req.random_seed)
+        and reg_entry.get("custom_baseline_crore") == req.custom_baseline_crore
+        and reg_entry.get("baseline_output_value_crore") == req.baseline_output_value_crore
+        and token_headline_ok
+        and token_component_ok
+        and token_disruption_ok
+        and token_bom_ok
+        and req.risk_score > 0.0
+    ):
+        reg_entry["consumed"] = True
+        effective_risk_state = "confirmed_observed_disruption"
+    else:
+        effective_risk_state = "unconfirmed_standalone_scenario"
+    pcar_attribution = compute_pcar_attribution(pcar, baseline_pcar, risk_state=effective_risk_state)
 
     return PcarResponse(
         company_name=pcar.get("company_name", req.company),
@@ -728,6 +1002,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
         data_provenance=pcar.get("data_provenance"),
         metric_version=pcar.get("metric_version", METRIC_VERSION),
         assumptions=pcar.get("assumptions"),
+        pcar_attribution=pcar_attribution,
         pipeline_time_ms=round(elapsed_ms, 1),
     )
 
@@ -776,6 +1051,23 @@ async def calculate_custom_bom(req: CustomBOMRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
     elapsed_ms = (time.perf_counter() - t0) * 1000
+    baseline_probs = simulate_causal_impact({"is_disruption": False, "severity": 0, "duration_days": 0})
+    baseline_mc = run_monte_carlo(baseline_probs, n_samples=req.mc_samples, random_seed=42)
+    baseline_custom_pcar = calculate_pcar_custom_bom(
+        mc_samples=baseline_mc,
+        bom_components=components_raw,
+        company_name=req.company_name,
+        ground_against_graph=req.ground_against_graph,
+        baseline_output_value_crore=req.baseline_output_value_crore,
+    )
+    custom_attr = compute_pcar_attribution(
+        custom_pcar,
+        baseline_custom_pcar,
+        risk_state="unconfirmed_standalone_scenario",
+    )
+    custom_attr["pcar_attribution_label"] = (
+        "Custom BOM Standalone Scenario Exposure (Event Attribution Not Available)"
+    )
 
     return CustomBOMResponse(
         company_name=custom_pcar.get("company_name", req.company_name),
@@ -799,8 +1091,27 @@ async def calculate_custom_bom(req: CustomBOMRequest):
         data_provenance=custom_pcar.get("data_provenance"),
         metric_version=custom_pcar.get("metric_version", METRIC_VERSION),
         assumptions=custom_pcar.get("assumptions"),
+        pcar_attribution=custom_attr,
         pipeline_time_ms=round(elapsed_ms, 1),
     )
+
+
+@app.post(
+    "/api/v1/simulate-operations",
+    tags=["Operational Simulation"],
+    summary="Deterministic day-by-day inventory, capacity-constrained alternative sourcing, and BOM bottleneck simulation",
+    dependencies=[Depends(require_authenticated)],
+)
+async def simulate_operations_endpoint(req: OperationalSimulationRequest):
+    """
+    Runs deterministic what-if operational inventory simulation (Module F) across
+    baseline, unmitigated, and mitigated scenarios.
+    Complements Monte Carlo / PCaR without mutating the supply-chain graph or PCaR outputs.
+    """
+    t0 = time.perf_counter()
+    result = simulate_operations(req)
+    result["pipeline_time_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    return result
 
 
 @app.get("/api/v1/health", response_model=HealthResponse)
@@ -918,6 +1229,7 @@ async def get_headlines_endpoint(max_records: int = 8):
         is_stale=bool(res.get("is_stale", False)),
         staleness_warning=res.get("staleness_warning"),
         citation=res.get("citation"),
+        message=res.get("message"),
         total_headlines=len(articles),
         articles=articles,
         sources_status=sources_status,
@@ -933,6 +1245,7 @@ class ReportRequest(BaseModel):
     oem: str = Field(default="Maruti Suzuki", description="Target OEM")
     engine: str = Field(default="fast", description="Inference engine: 'fast' or 'slm'")
     mc_samples: Optional[int] = Field(default=10000, ge=100, le=500000, description="Monte Carlo sample count")
+    trusted_provenance_id: Optional[str] = Field(default=None, description="Optional server-issued provenance ID")
 
     model_config = {"extra": "ignore"}
 
@@ -949,6 +1262,11 @@ class ReportResponse(BaseModel):
     recommendation: Optional[Dict[str, Any]] = None  # Cost-adjusted decision directive
     metric_version: Optional[str] = "2.0.0"
     assumptions: Optional[Dict[str, Any]] = None
+    risk_state: Optional[str] = None
+    risk_state_label: Optional[str] = None
+    requires_human_confirmation: Optional[bool] = None
+    confirmed_alert_eligible: Optional[bool] = None
+    pcar_attribution: Optional[Dict[str, Any]] = None
     report_url: str
 
 @app.post("/api/v1/generate-report", response_model=ReportResponse, dependencies=[Depends(require_authenticated)])
@@ -1006,6 +1324,17 @@ async def generate_report_endpoint(req: ReportRequest):
         except (ValueError, KeyError):
             pcar_metrics = _sanitize_pcar(calculate_pcar(mc_result, company_name=company))
 
+    prov_entry = _verify_trusted_provenance(req.trusted_provenance_id, clean_headline)
+    trust_info = _enforce_evidence_trust_boundary(risk_result, prov_entry, grounding, risk_score)
+    risk_state = trust_info["risk_state"]
+
+    baseline_pcar = _compute_baseline_pcar(
+        company_name=company,
+        n_samples=samples,
+        random_seed=42,
+    )
+    pcar_attribution = compute_pcar_attribution(pcar_metrics, baseline_pcar, risk_state=risk_state)
+
     pipeline_result = {
         "headline": clean_headline,
         "engine_used": engine_used,
@@ -1015,12 +1344,25 @@ async def generate_report_endpoint(req: ReportRequest):
         "risk_result": risk_result,
         "risk_score": risk_score,
         "risk_label": risk_label,
+        "risk_state": risk_state,
+        "risk_state_label": trust_info["risk_state_label"],
+        "requires_human_confirmation": trust_info["requires_human_confirmation"],
+        "confirmed_alert_eligible": trust_info["confirmed_alert_eligible"],
         "mc_result": mc_result,
         "pcar_metrics": pcar_metrics,
+        "pcar_attribution": pcar_attribution,
     }
 
     report = generate_report(pipeline_result)
-    return ReportResponse(**report)
+    report_data = report.get("data") or {}
+    return ReportResponse(
+        **report,
+        risk_state=report_data.get("risk", {}).get("risk_state", risk_state),
+        risk_state_label=report_data.get("risk", {}).get("risk_state_label"),
+        requires_human_confirmation=report_data.get("risk", {}).get("requires_human_confirmation"),
+        confirmed_alert_eligible=report_data.get("risk", {}).get("confirmed_alert_eligible"),
+        pcar_attribution=report_data.get("pcar", {}).get("pcar_attribution") or pcar_attribution,
+    )
 
 
 
@@ -1094,6 +1436,14 @@ async def get_live_news_endpoint(max_total: int = 6):
     try:
         from src.news_scraper import scrape_live_supply_chain_news
         res = scrape_live_supply_chain_news(max_total=max_total)
+        for art in res.get("articles") or []:
+            if art.get("source_metadata_validated") and art.get("title"):
+                art["trusted_provenance_id"] = register_trusted_article_record(
+                    title=art["title"],
+                    source_type="server_ingested_rss_gdelt",
+                    publisher=str(art.get("publisher") or ""),
+                    published_at=str(art.get("published_at") or ""),
+                )
         return res
     except Exception as e:
         logger.error(f"Live news scrape failed: {e}")
@@ -1104,6 +1454,271 @@ async def get_live_news_endpoint(max_total: int = 6):
 # ════════════════════════════════════════════════════════════════
 # HELPERS
 # ════════════════════════════════════════════════════════════════
+
+_SENT_ALERT_KEYS: set = set()
+_VALIDATED_SIGNAL_REGISTRY: Dict[str, Dict[str, Any]] = {}
+_TRUSTED_PROVENANCE_REGISTRY: Dict[str, Dict[str, Any]] = {}
+_MAX_VALIDATED_SIGNALS = 500
+_TOKEN_TTL_SECONDS = 900
+_PROVENANCE_TTL_SECONDS = 1800
+
+
+def _headline_sha256(title: str) -> str:
+    return hashlib.sha256(title.strip().lower().encode("utf-8")).hexdigest()
+
+
+def _event_fingerprint(headline: str, disruption_type: str = "", component: str = "") -> str:
+    return hashlib.sha256(
+        f"{headline.strip().lower()}|{disruption_type.strip().lower()}|{component.strip().lower()}".encode("utf-8")
+    ).hexdigest()
+
+
+def _bom_fingerprint(bom_components: Optional[List[Dict[str, Any]]]) -> str:
+    if not bom_components:
+        return "default_comtrade_hs8542"
+    canonical = sorted(
+        (
+            str(c.get("component_name", "")).strip().lower(),
+            str(c.get("hs_code", "")).strip(),
+            round(float(c.get("annual_spend_crore", 0.0)), 4),
+        )
+        for c in bom_components
+    )
+    return hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def register_trusted_article_record(
+    title: str,
+    source_type: str,
+    publisher: str = "",
+    published_at: str = "",
+    independently_corroborated: bool = False,
+    confirmed_by: str = "",
+    confirmation_timestamp: str = "",
+    source_evidence: str = "",
+    disruption_type: str = "",
+    component: str = "",
+) -> str:
+    """Register a server-ingested or officer-confirmed article provenance record."""
+    if len(_TRUSTED_PROVENANCE_REGISTRY) >= _MAX_VALIDATED_SIGNALS:
+        oldest_key = next(iter(_TRUSTED_PROVENANCE_REGISTRY))
+        _TRUSTED_PROVENANCE_REGISTRY.pop(oldest_key, None)
+    prov_id = secrets.token_urlsafe(16)
+    _TRUSTED_PROVENANCE_REGISTRY[prov_id] = {
+        "headline_hash": _headline_sha256(title),
+        "event_fingerprint": _event_fingerprint(title, disruption_type, component),
+        "source_type": source_type,
+        "publisher": publisher,
+        "published_at": published_at,
+        "independently_corroborated": bool(independently_corroborated),
+        "confirmed_by": confirmed_by,
+        "confirmation_timestamp": confirmation_timestamp,
+        "source_evidence": source_evidence,
+        "expires_at": time.time() + _PROVENANCE_TTL_SECONDS,
+    }
+    return prov_id
+
+
+def _verify_trusted_provenance(prov_id: Optional[str], headline: str) -> Optional[Dict[str, Any]]:
+    if not prov_id or not headline:
+        return None
+    entry = _TRUSTED_PROVENANCE_REGISTRY.get(prov_id)
+    if not entry:
+        return None
+    if time.time() > float(entry.get("expires_at", 0.0)):
+        return None
+    if entry.get("headline_hash") != _headline_sha256(headline):
+        return None
+    return entry
+
+
+def _enforce_evidence_trust_boundary(
+    risk_result: Dict[str, Any],
+    prov_entry: Optional[Dict[str, Any]],
+    grounding: Dict[str, Any],
+    risk_score: float,
+) -> Dict[str, Any]:
+    """
+    Fail-closed evidence trust gate:
+    RSS/GDELT ingestion or caller-supplied text alone NEVER establishes confirmed_observed_disruption.
+    Requires human_officer_confirmed OR independently_corroborated=True, plus observed adverse in-scope grounding.
+    """
+    raw_state = risk_result.get("risk_state", "potential_scenario")
+    has_trusted_confirmation = bool(
+        prov_entry is not None
+        and (
+            prov_entry.get("source_type") == "human_officer_confirmed"
+            or prov_entry.get("independently_corroborated") is True
+        )
+    )
+    verified_entities = int((grounding.get("summary") or {}).get("verified_count", 0))
+
+    if (
+        raw_state == "confirmed_observed_disruption"
+        and has_trusted_confirmation
+        and bool(risk_result.get("confirmed_disruption_count_eligible"))
+        and risk_result.get("event_polarity") == "adverse"
+        and risk_result.get("occurrence_type") == "observed"
+        and not risk_result.get("outside_counterverse_scope")
+        and not risk_result.get("requires_human_confirmation")
+        and verified_entities >= 1
+        and risk_score > 0.0
+    ):
+        return {
+            "risk_state": "confirmed_observed_disruption",
+            "risk_state_label": "Confirmed Observed Disruption",
+            "confirmed_alert_eligible": True,
+            "confirmed_disruption_count_eligible": True,
+            "requires_human_confirmation": False,
+            "confirmation_eligible": True,
+        }
+
+    if raw_state == "suppressed_signal":
+        return {
+            "risk_state": "suppressed_signal",
+            "risk_state_label": risk_result.get("risk_state_label", "Suppressed Signal (Non-Disruptive / Out-of-Scope / Unverified)"),
+            "confirmed_alert_eligible": False,
+            "confirmed_disruption_count_eligible": False,
+            "requires_human_confirmation": bool(risk_result.get("requires_human_confirmation", False)),
+            "confirmation_eligible": False,
+        }
+
+    # Fail closed: uncorroborated RSS/GDELT or caller-supplied text cannot become confirmed
+    if raw_state == "confirmed_observed_disruption":
+        label = (
+            "Unconfirmed RSS/GDELT Signal (Human Officer Confirmation Required)"
+            if prov_entry and prov_entry.get("source_type") == "server_ingested_rss_gdelt"
+            else "Potential / Unconfirmed Scenario (Human Confirmation Required)"
+        )
+        return {
+            "risk_state": "potential_scenario",
+            "risk_state_label": label,
+            "confirmed_alert_eligible": False,
+            "confirmed_disruption_count_eligible": False,
+            "requires_human_confirmation": True,
+            "confirmation_eligible": False,
+        }
+
+    return {
+        "risk_state": "potential_scenario",
+        "risk_state_label": risk_result.get("risk_state_label", "Potential / Unconfirmed Scenario (Human Confirmation Required)"),
+        "confirmed_alert_eligible": False,
+        "confirmed_disruption_count_eligible": False,
+        "requires_human_confirmation": True,
+        "confirmation_eligible": False,
+    }
+
+
+def _register_validated_signal(
+    risk_score: float,
+    risk_state: str,
+    headline: str = "",
+    disruption_type: str = "",
+    component: str = "",
+    bound_company: str = "Entire Indian Automotive Industry",
+    mc_samples: int = 10000,
+    random_seed: int = 42,
+    custom_baseline_crore: Optional[float] = None,
+    baseline_output_value_crore: Optional[float] = None,
+    bom_components: Optional[List[Dict[str, Any]]] = None,
+    confirmed_by: str = "",
+    confirmation_timestamp: str = "",
+    provenance_source_type: str = "",
+) -> str:
+    """Register a server-validated confirmed disruption signal bound to event, company, BOM, and parameters."""
+    if len(_VALIDATED_SIGNAL_REGISTRY) >= _MAX_VALIDATED_SIGNALS:
+        oldest_key = next(iter(_VALIDATED_SIGNAL_REGISTRY))
+        _VALIDATED_SIGNAL_REGISTRY.pop(oldest_key, None)
+    sig_id = secrets.token_urlsafe(16)
+    _VALIDATED_SIGNAL_REGISTRY[sig_id] = {
+        "risk_score": risk_score,
+        "risk_state": risk_state,
+        "event_fingerprint": _event_fingerprint(headline, disruption_type, component),
+        "headline": headline,
+        "disruption_type": disruption_type,
+        "component": component,
+        "bom_fingerprint": _bom_fingerprint(bom_components),
+        "bound_company": bound_company,
+        "mc_samples": int(mc_samples),
+        "random_seed": int(random_seed),
+        "custom_baseline_crore": custom_baseline_crore,
+        "baseline_output_value_crore": baseline_output_value_crore,
+        "confirmed_by": confirmed_by,
+        "confirmation_timestamp": confirmation_timestamp,
+        "provenance_source_type": provenance_source_type,
+        "expires_at": time.time() + _TOKEN_TTL_SECONDS,
+        "consumed": False,
+    }
+    return sig_id
+
+
+def _compute_baseline_pcar(
+    company_name: str = "Entire Indian Automotive Industry",
+    n_samples: int = 10000,
+    random_seed: int = 42,
+    baseline_revenue_crore: Optional[float] = None,
+    baseline_output_value_crore: Optional[float] = None,
+) -> dict:
+    """Compute the LOW-state baseline PCaR floor for attribution comparison."""
+    base_probs = simulate_causal_impact({"is_disruption": False, "severity": 0, "duration_days": 0})
+    base_mc = run_monte_carlo(base_probs, n_samples=n_samples, random_seed=random_seed)
+    rev = baseline_revenue_crore or SOURCED_HS8542_BASELINE_CRORE
+    if company_name in ("Entire Indian Automotive Industry", "Macro (aggregate)"):
+        return calculate_pcar(
+            base_mc,
+            baseline_revenue_crore=rev,
+            company_name="Entire Indian Automotive Industry",
+            baseline_output_value_crore=baseline_output_value_crore,
+            random_seed=random_seed,
+        )
+    macro_base = calculate_pcar(
+        base_mc,
+        baseline_revenue_crore=rev,
+        company_name="Entire Indian Automotive Industry",
+        baseline_output_value_crore=baseline_output_value_crore,
+        random_seed=random_seed,
+    )
+    try:
+        return calculate_pcar_by_company(company_name, macro_base)
+    except (ValueError, KeyError):
+        return calculate_pcar(
+            base_mc,
+            baseline_revenue_crore=rev,
+            company_name=company_name,
+            baseline_output_value_crore=baseline_output_value_crore,
+            random_seed=random_seed,
+        )
+
+
+def _dispatch_high_risk_alert(
+    headline: str,
+    risk_score: float,
+    risk_label: str,
+    company: str,
+    pcar_mean_crore: float,
+    confirmed_alert_eligible: bool = True,
+) -> None:
+    """Opt-in, non-blocking Slack/Teams alert for CONFIRMED HIGH risk observed disruptions."""
+    if not confirmed_alert_eligible:
+        return
+    if os.getenv("COUNTERVERSE_ALERTS_ENABLED", "false").lower() not in ("true", "1", "yes"):
+        return
+    if risk_score < RISK_THRESHOLD_HIGH:
+        return
+    dedup_key = f"{company}:{headline[:120]}"
+    if dedup_key in _SENT_ALERT_KEYS:
+        return
+    _SENT_ALERT_KEYS.add(dedup_key)
+    msg = (
+        f"HIGH RISK ({risk_score:.3f} / {risk_label}) for {company}: "
+        f"'{headline[:100]}' | Mean PCaR: Rs {pcar_mean_crore:.2f} Cr"
+    )
+    try:
+        alert_slack(msg, level="critical")
+        alert_teams(msg, level="critical")
+    except Exception as exc:
+        logger.warning(f"Optional alert dispatch failed (non-blocking): {exc}")
+
 
 def _fallback_signal(
     headline: str,

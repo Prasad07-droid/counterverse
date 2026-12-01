@@ -111,6 +111,69 @@ def compute_dependency_ratio(
     }
 
 
+def classify_risk_state(signal: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Classify the semantic risk state across three mutually exclusive categories:
+      - confirmed_observed_disruption: adverse + observed + grounded + eligible
+      - potential_scenario: adverse + potential/forecast (or unconfirmed); human confirmation required
+      - suppressed_signal: mitigating, neutral, contradictory numeric, or outside scope
+    """
+    is_disruption = bool(signal.get("is_disruption", True))
+    has_grounding_meta = ("claim_grounding" in signal) or ("event_polarity" in signal) or ("occurrence_type" in signal)
+    cg = signal.get("claim_grounding") or {}
+    event_polarity = signal.get("event_polarity") or cg.get("event_polarity", "uncertain")
+    occurrence_type = signal.get("occurrence_type") or cg.get("occurrence_type", "unknown")
+    scope_relevance = signal.get("counterverse_scope_relevance") or cg.get("counterverse_scope_relevance", "Unknown")
+    outside_scope = bool(signal.get("outside_counterverse_scope") or scope_relevance == "Outside scope")
+    requires_human_confirmation = bool(signal.get("requires_human_confirmation", False))
+    propagation_status = signal.get("propagation_status", "")
+
+    if (
+        not is_disruption
+        or outside_scope
+        or propagation_status in ("suppressed_non_disruptive", "suppressed_outside_scope", "suppressed_contradictory_numeric")
+        or event_polarity in ("mitigating", "neutral")
+    ):
+        return {
+            "risk_state": "suppressed_signal",
+            "risk_state_label": "Suppressed Signal (Non-Disruptive / Out-of-Scope / Unverified)",
+            "confirmed_alert_eligible": False,
+            "confirmed_disruption_count_eligible": False,
+            "requires_human_confirmation": requires_human_confirmation,
+        }
+
+    if not has_grounding_meta:
+        return {
+            "risk_state": "confirmed_observed_disruption",
+            "risk_state_label": "Confirmed Observed Disruption",
+            "confirmed_alert_eligible": True,
+            "confirmed_disruption_count_eligible": True,
+            "requires_human_confirmation": False,
+        }
+
+    if (
+        event_polarity == "adverse"
+        and occurrence_type == "observed"
+        and not requires_human_confirmation
+        and propagation_status != "potential_what_if_unconfirmed"
+    ):
+        return {
+            "risk_state": "confirmed_observed_disruption",
+            "risk_state_label": "Confirmed Observed Disruption",
+            "confirmed_alert_eligible": True,
+            "confirmed_disruption_count_eligible": True,
+            "requires_human_confirmation": False,
+        }
+
+    return {
+        "risk_state": "potential_scenario",
+        "risk_state_label": "Potential / Unconfirmed Scenario (Human Confirmation Required)",
+        "confirmed_alert_eligible": False,
+        "confirmed_disruption_count_eligible": False,
+        "requires_human_confirmation": True,
+    }
+
+
 def calculate_deterministic_risk_score(signal: Dict[str, Any]) -> Dict[str, Any]:
     """
     Computes deterministic multi-factor risk score according to AlMahri et al. (2026),
@@ -122,6 +185,16 @@ def calculate_deterministic_risk_score(signal: Dict[str, Any]) -> Dict[str, Any]
     """
     # ── Non-Disruption / Control Scenario Protection (Generalized Semantic Guard) ──
     is_disruption = signal.get("is_disruption", True)
+    cg = signal.get("claim_grounding") or {}
+    event_polarity = signal.get("event_polarity") or cg.get("event_polarity", "uncertain")
+    occurrence_type = signal.get("occurrence_type") or cg.get("occurrence_type", "unknown")
+    scope_relevance = signal.get("counterverse_scope_relevance") or cg.get("counterverse_scope_relevance", "Unknown")
+    outside_scope = bool(signal.get("outside_counterverse_scope") or scope_relevance == "Outside scope")
+    requires_human_confirmation = bool(signal.get("requires_human_confirmation", False))
+    propagation_status = signal.get(
+        "propagation_status",
+        "confirmed_observed_disruption" if is_disruption else "suppressed_non_disruptive",
+    )
     summary_text = str(signal.get("summary", "")).lower()
     headline_text = str(signal.get("headline", "")).lower()
     full_ctx = f"{summary_text} {headline_text}"
@@ -178,8 +251,8 @@ def calculate_deterministic_risk_score(signal: Dict[str, Any]) -> Dict[str, Any]
         has_acute = any(a in text for a in acute_triggers)
         return has_routine and not has_acute
 
-    # If SLM flagged false disruption, or headline/summary describes a verified benign context:
-    if not is_disruption or _is_non_disruptive_event(full_ctx):
+    # If SLM flagged false disruption, outside CounterVerse scope, or verified benign context:
+    if not is_disruption or outside_scope or _is_non_disruptive_event(full_ctx):
         return {
             "risk_score": 0.000,
             "risk_level": "LOW",
@@ -194,12 +267,22 @@ def calculate_deterministic_risk_score(signal: Dict[str, Any]) -> Dict[str, Any]
             "canonical_component": "None (Control / Routine)",
             "canonical_region": "None",
             "unverified_fallback_applied": False,
-            "classification_flag": "Non-disruptive / routine operational event confirmed",
+            "classification_flag": "Non-disruptive / outside-scope operational event confirmed",
             "affected_node": affected_node,
             "graph_node_id": graph_node_id,
             "event_type": event_type,
             "severity_pct": severity_pct if severity_pct is not None else 0.0,
             "duration_days": duration_days,
+            "event_polarity": event_polarity,
+            "occurrence_type": occurrence_type,
+            "counterverse_scope_relevance": scope_relevance,
+            "outside_counterverse_scope": outside_scope,
+            "requires_human_confirmation": requires_human_confirmation,
+            "propagation_status": propagation_status if not outside_scope else "suppressed_outside_scope",
+            "risk_state": "suppressed_signal",
+            "risk_state_label": "Suppressed Signal (Non-Disruptive / Out-of-Scope / Unverified)",
+            "confirmed_alert_eligible": False,
+            "confirmed_disruption_count_eligible": False,
         }
 
     severity = int(signal.get("severity", 2))
@@ -358,6 +441,8 @@ def calculate_deterministic_risk_score(signal: Dict[str, Any]) -> Dict[str, Any]
         risk_level = "LOW"
         recommended_action = "Maintain Standard Operations & Routine Watch"
 
+    risk_state_info = classify_risk_state(signal)
+
     return {
         "risk_score": risk_score,
         "risk_level": risk_level,
@@ -371,6 +456,12 @@ def calculate_deterministic_risk_score(signal: Dict[str, Any]) -> Dict[str, Any]
         "event_type": event_type,
         "severity_pct": severity_pct if severity_pct is not None else (35.0 if severity == 1 else 55.0 if severity == 2 else 75.0 if severity == 3 else 90.0),
         "duration_days": duration_days,
+        "event_polarity": event_polarity,
+        "occurrence_type": occurrence_type,
+        "counterverse_scope_relevance": scope_relevance,
+        "outside_counterverse_scope": outside_scope,
+        "propagation_status": propagation_status,
+        **risk_state_info,
         "formula": "0.35*(Exposure Breadth) + 0.25*(Dependency Ratio) + 0.20*(Downstream Criticality) + 0.10*(Tier-1 Centrality) + 0.10*(Exposure Depth)",
         "breakdown": {
             "exposure_breadth": {"value": eb, "weight": 0.35, "contribution": contrib_eb, "desc": "Tier-2/3 component categories affected in locked chain"},

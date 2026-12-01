@@ -124,10 +124,40 @@ export interface ParsedBOM {
   fileSizeKb: number;
   isValid: boolean;
   componentCount: number;
-  criticalComponents: number;
-  calculatedPCaRCrores: number;
+  totalAnnualSpendCrore: number;
   parsedAt: string;
   errorMessage?: string;
+}
+
+export interface CustomBOMGroundingItem {
+  component: string;
+  hs_code: string;
+  spend_crore: number;
+  canonical_name: string | null;
+  graph_verified: boolean;
+}
+
+export interface CustomBOMApiResponse {
+  company_name: string;
+  effective_base_crore: number;
+  component_count: number;
+  mean_loss_crore: number;
+  pcar_95_crore: number;
+  pcar_99_crore: number;
+  worst_case_loss_crore: number;
+  extra_procurement_cost_mean_crore: number;
+  extra_procurement_cost_p95_crore: number;
+  extra_procurement_cost_p99_crore: number;
+  lost_output_value_mean_crore: number | null;
+  lost_output_value_p95_crore: number | null;
+  lost_output_value_p99_crore: number | null;
+  lost_output_value_status: string;
+  component_grounding: CustomBOMGroundingItem[];
+  data_provenance?: Record<string, any> | null;
+  metric_version: string;
+  assumptions?: Record<string, any> | null;
+  pcar_attribution?: Record<string, any> | null;
+  pipeline_time_ms: number;
 }
 
 export type AppMode = 'decision' | 'analyst';

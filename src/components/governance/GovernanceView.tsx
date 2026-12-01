@@ -17,9 +17,13 @@ import siamBacktestData from '../../data/siamBacktest.json';
 
 interface GovernanceViewProps {
   latestAnalysisResult?: any;
+  latestOperationalResult?: any;
 }
 
-export const GovernanceView: React.FC<GovernanceViewProps> = ({ latestAnalysisResult }) => {
+export const GovernanceView: React.FC<GovernanceViewProps> = ({
+  latestAnalysisResult,
+  latestOperationalResult,
+}) => {
   // Compute overall structural score
   const totalScore = EXPOSURE_INDEX_FACTORS.reduce((acc, f) => acc + f.contribution, 0);
 
@@ -46,6 +50,19 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({ latestAnalysisRe
     }
     return GROUNDING_ENTITIES;
   }, [latestAnalysisResult, isRealGroundingAvailable]);
+
+  const groundingRatioLabel = useMemo(() => {
+    if (!isRealGroundingAvailable) {
+      return 'Awaiting analysis';
+    }
+    const total = displayGroundingEntities.length;
+    if (total === 0) {
+      return '0 entities';
+    }
+    const verified = displayGroundingEntities.filter((e) => e.verified).length;
+    const pct = ((verified / total) * 100).toFixed(1);
+    return `${pct}% Verified (${verified}/${total})`;
+  }, [isRealGroundingAvailable, displayGroundingEntities]);
 
   // Dynamic SIAM backtest data source resolution (API -> bundled JSON -> static fallback)
   const [backtestItems, setBacktestItems] = useState<BacktestScenario[]>(() => {
@@ -288,7 +305,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({ latestAnalysisRe
             <div className="flex items-start gap-2.5">
               <span className="h-1.5 w-1.5 rounded-full bg-[#00c8ff] shrink-0 mt-1.5" />
               <p>
-                <strong className="text-[#f7f7f7]">Audited Comtrade Baselines:</strong> All financial exposure formulations trace back to verified UN Comtrade full-year import figures and SIAM FY24 production audits.
+                <strong className="text-[#f7f7f7]">Cached Baselines &amp; Disclosed Assumptions:</strong> Macro baselines use cached 2022 UN Comtrade import figures (HS 8542 and broad-basket HS 8112) alongside SIAM FY24 market-share references, while OEM dependency ratios (0.38–0.45) and Monte Carlo spot premiums (Uniform[1.3, 2.8]) are heuristic/calibrated assumptions with primary-source citations tracked in <code>HUMAN_TODO.md</code>.
               </p>
             </div>
 
@@ -355,7 +372,50 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({ latestAnalysisRe
 
       </div>
 
-      {/* 4. Model Health Telemetry Deck */}
+      {/* 4. Operational Inventory Simulation Governance (Module F) */}
+      <section
+        aria-label="Operational Simulation Governance"
+        className="rounded-lg border border-[#222222] bg-[#070707] p-5 space-y-3"
+      >
+        <div className="flex items-center justify-between border-b border-[#1a1a1a] pb-3">
+          <div className="flex items-center gap-2">
+            <Activity className="h-4 w-4 text-[#00df8f]" />
+            <h2 className="text-sm font-semibold text-[#f7f7f7]">
+              Operational Simulation Boundaries &amp; Null-Safety Governance (Module F)
+            </h2>
+          </div>
+          <span className="rounded bg-[#00c8ff]/10 border border-[#00c8ff]/30 px-2 py-0.5 text-[10px] font-mono text-[#00c8ff]">
+            {latestOperationalResult ? 'SIMULATION CAPTURED' : 'NO RUN CAPTURED'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-[#a5a5a5]">
+          <div className="rounded border border-[#1f1f1f] bg-[#0c0c0c] p-3 space-y-1">
+            <strong className="text-[#f7f7f7] block">Methodology &amp; Provenance</strong>
+            <p>
+              Simulation Type: <span className="font-mono text-[#00c8ff]">{latestOperationalResult?.simulation_type || 'deterministic_what_if'}</span>
+            </p>
+            <p>
+              Assumptions Mode: <span className="font-mono text-[#f7f7f7]">{latestOperationalResult?.assumptions_mode || 'caller_supplied'}</span>
+            </p>
+            <p>
+              Unit Costs Verified: <span className="font-mono">{String(latestOperationalResult?.data_quality?.all_components_unit_cost_verified ?? false)}</span> · OEM Revenue Verified: <span className="font-mono">{String(latestOperationalResult?.data_quality?.daily_oem_revenue_verified ?? false)}</span>
+            </p>
+          </div>
+          <div className="rounded border border-[#1f1f1f] bg-[#0c0c0c] p-3 space-y-1">
+            <strong className="text-[#f7f7f7] block">Calculation Boundaries &amp; Null Safety</strong>
+            <p>
+              Deterministic inventory trajectories are strictly separated from Monte Carlo confidence intervals. PCaR, Component Value Exposed, and OEM Revenue-at-Risk are non-additive.
+            </p>
+            {latestOperationalResult?.oem_revenue_at_risk?.unmitigated?.oem_revenue_at_risk_crore === null && (
+              <p className="text-[#f5a623]">
+                Null Revenue Reason: {latestOperationalResult.oem_revenue_at_risk.unmitigated.status}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Model Health Telemetry Deck */}
       <section
         aria-label="Model Health Telemetry Indicators"
         className="grid grid-cols-2 md:grid-cols-6 gap-3"
@@ -382,7 +442,13 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({ latestAnalysisRe
 
         <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-3">
           <span className="text-[10px] text-[#666666] uppercase block">Grounding Ratio</span>
-          <span className="font-mono text-xs font-bold text-[#00df8f] mt-1 block">87.5% Verified</span>
+          <span
+            className={`font-mono text-xs font-bold mt-1 block ${
+              isRealGroundingAvailable ? 'text-[#00df8f]' : 'text-[#f5a623]'
+            }`}
+          >
+            {groundingRatioLabel}
+          </span>
         </div>
 
         <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-3">
