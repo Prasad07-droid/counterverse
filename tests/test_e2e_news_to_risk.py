@@ -102,6 +102,7 @@ def _run_e2e_api_pipeline(
             "headline": article["title"],
             "company": company,
             "mc_samples": 10000,
+            "calculation_mode": "SCENARIO",
         },
     )
     assert pcar_resp.status_code == 200, pcar_resp.text
@@ -304,7 +305,7 @@ def test_direct_pcar_omitted_and_spoofed_risk_state_blocked():
     # 1. Omitted risk_state with risk_score=0.748 -> unconfirmed_standalone_scenario
     r_omitted = client.post(
         "/api/v1/pcar/calculate",
-        json={"company": "Maruti Suzuki", "risk_score": 0.748, "mc_samples": 10000},
+        json={"company": "Maruti Suzuki", "risk_score": 0.748, "mc_samples": 10000, "calculation_mode": "SCENARIO"},
     )
     assert r_omitted.status_code == 200
     a_omitted = r_omitted.json()["pcar_attribution"]
@@ -339,7 +340,7 @@ def test_direct_pcar_omitted_and_spoofed_risk_state_blocked():
     ]:
         r_state = client.post(
             "/api/v1/pcar/calculate",
-            json={"company": "Maruti Suzuki", "risk_score": 0.65, "risk_state": state, "mc_samples": 10000},
+            json={"company": "Maruti Suzuki", "risk_score": 0.65, "risk_state": state, "mc_samples": 10000, "calculation_mode": "SCENARIO"},
         )
         assert r_state.status_code == 200
         a_state = r_state.json()["pcar_attribution"]
@@ -429,15 +430,16 @@ def test_generate_report_discloses_all_risk_states():
     assert "STANDALONE WHAT-IF SCENARIO" in rep_standalone["explanation"]
 
 
-def test_generated_pdf_bytes_contain_risk_state_and_attribution_text():
+def _extract_pdf_text(report_url: str) -> str:
     import re
-    from src.module_i_report import generate_report
+    pdf_path = _PROJECT_ROOT / report_url.lstrip("/")
+    raw = pdf_path.read_bytes().decode("latin1", errors="ignore")
+    chunks = re.findall(r"\(((?:\\.|[^\\()])*)\)\s*Tj", raw)
+    return " ".join(c.replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\") for c in chunks)
 
-    def _extract_pdf_text(report_url: str) -> str:
-        pdf_path = _PROJECT_ROOT / report_url.lstrip("/")
-        raw = pdf_path.read_bytes().decode("latin1", errors="ignore")
-        chunks = re.findall(r"\(((?:\\.|[^\\()])*)\)\s*Tj", raw)
-        return " ".join(c.replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\") for c in chunks)
+
+def test_generated_pdf_bytes_contain_risk_state_and_attribution_text():
+    from src.module_i_report import generate_report
 
     # A. Confirmed observed (requires human_officer_confirmed provenance)
     from api.main import register_trusted_article_record
@@ -450,7 +452,7 @@ def test_generated_pdf_bytes_contain_risk_state_and_attribution_text():
     )
     r_conf = client.post(
         "/api/v1/generate-report",
-        json={"headline": hl_conf, "oem": "Maruti Suzuki", "engine": "fast", "mc_samples": 10000, "trusted_provenance_id": prov_conf},
+        json={"headline": hl_conf, "oem": "Maruti Suzuki", "engine": "fast", "mc_samples": 10000, "trusted_provenance_id": prov_conf, "calculation_mode": "SCENARIO"},
     ).json()
     pdf_conf = _extract_pdf_text(r_conf["report_url"])
     assert "CONFIRMED OBSERVED DISRUPTION" in pdf_conf
@@ -460,7 +462,7 @@ def test_generated_pdf_bytes_contain_risk_state_and_attribution_text():
     # B. Potential scenario
     r_pot = client.post(
         "/api/v1/generate-report",
-        json={"headline": "Red Sea shipping disruption could threaten Indian automotive ECU imports", "oem": "Maruti Suzuki", "engine": "fast", "mc_samples": 10000},
+        json={"headline": "Red Sea shipping disruption could threaten Indian automotive ECU imports", "oem": "Maruti Suzuki", "engine": "fast", "mc_samples": 10000, "calculation_mode": "SCENARIO"},
     ).json()
     pdf_pot = _extract_pdf_text(r_pot["report_url"])
     assert "POTENTIAL SCENARIO - CONFIRMATION REQUIRED" in pdf_pot
@@ -471,7 +473,7 @@ def test_generated_pdf_bytes_contain_risk_state_and_attribution_text():
     # C. Suppressed signal
     r_sup = client.post(
         "/api/v1/generate-report",
-        json={"headline": "China extends a suspension of selected gallium and germanium export restrictions", "oem": "Maruti Suzuki", "engine": "fast", "mc_samples": 10000},
+        json={"headline": "China extends a suspension of selected gallium and germanium export restrictions", "oem": "Maruti Suzuki", "engine": "fast", "mc_samples": 10000, "calculation_mode": "SCENARIO"},
     ).json()
     pdf_sup = _extract_pdf_text(r_sup["report_url"])
     assert "SUPPRESSED SIGNAL - NO CONFIRMED DISRUPTION" in pdf_sup
@@ -667,6 +669,7 @@ def test_token_binding_replay_expiry_and_caller_fabrication_blocked():
             "validated_signal_id": tok,
             "headline": hl,
             "mc_samples": 10000,
+            "calculation_mode": "SCENARIO",
         },
     ).json()
     assert r_valid["pcar_attribution"]["event_attributable_pcar_eligible"] is True
@@ -682,7 +685,42 @@ def test_token_binding_replay_expiry_and_caller_fabrication_blocked():
             "validated_signal_id": tok,
             "headline": hl,
             "mc_samples": 10000,
+            "calculation_mode": "SCENARIO",
         },
     ).json()
     assert r_replay["pcar_attribution"]["event_attributable_pcar_eligible"] is False
     assert r_replay["pcar_attribution"]["risk_state"] == "unconfirmed_standalone_scenario"
+
+
+def test_default_maruti_pcar_unavailable_and_pdf_disclosure():
+    """Default Maruti PCaR without SCENARIO or CUSTOM_BOM must be UNAVAILABLE (never ₹3,392.69 Cr)."""
+    resp = client.post(
+        "/api/v1/pcar/calculate",
+        json={"company": "Maruti Suzuki", "risk_score": 0.748, "mc_samples": 1000},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["pcar_mode"] == "UNAVAILABLE"
+    assert body["evidence_status"] == "UNAVAILABLE"
+    assert body["allocation_status"] == "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+    assert body["national_import_label"] == "INDIA_WIDE_IMPORT_EXPOSURE"
+    assert body["effective_base_crore"] is None
+    assert body["mean_loss_crore"] is None
+    assert body["pcar_95_crore"] is None
+    assert body["pcar_99_crore"] is None
+    assert body["pcar_attribution"]["pcar_attribution_status"] == "unavailable_missing_oem_allocation"
+
+    # Default PDF must disclose MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE and INDIA-WIDE IMPORT EXPOSURE
+    rpt = client.post(
+        "/api/v1/generate-report",
+        json={
+            "headline": "China restricts gallium and germanium exports, sparking chip shortage fears in India",
+            "oem": "Maruti Suzuki",
+            "engine": "fast",
+            "mc_samples": 1000,
+        },
+    ).json()
+    pdf_txt = _extract_pdf_text(rpt["report_url"])
+    assert "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE" in pdf_txt
+    assert "INDIA-WIDE IMPORT EXPOSURE" in pdf_txt
+    assert "3,392.69" not in pdf_txt

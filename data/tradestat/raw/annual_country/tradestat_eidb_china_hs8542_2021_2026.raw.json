@@ -1,0 +1,52 @@
+{
+  "source_file": "tradestat_eidb_china_hs8542_2021_2026.xlsx",
+  "sheet_name": "eidb-commoditiyx-countrieswise-import",
+  "hs_code": "8542",
+  "hs_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+  "country_original": "CHINA P RP",
+  "report_date": "09 Dec 2026",
+  "currency": "INR",
+  "unit": "Crore",
+  "years": [
+    "2021 - 2022",
+    "2022 - 2023",
+    "2023 - 2024",
+    "2024 - 2025",
+    "2025 - 2026"
+  ],
+  "china_values": [
+    36690.42,
+    37680.09,
+    49300.0,
+    69420.77,
+    78983.51
+  ],
+  "china_growth_pct": [
+    null,
+    2.7,
+    30.84,
+    40.81,
+    13.78
+  ],
+  "india_commodity_total": [
+    101738.7,
+    129702.16,
+    171482.13,
+    208611.71,
+    268234.92
+  ],
+  "china_share_pct": [
+    36.06,
+    29.05,
+    28.75,
+    33.28,
+    29.45
+  ],
+  "china_all_commodities_total": [
+    705123.13,
+    790931.63,
+    842325.28,
+    959665.71,
+    1164766.65
+  ]
+}

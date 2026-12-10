@@ -1,0 +1,52 @@
+{
+  "source_file": "tradestat_eidb_china_hs8112_2021_2026.xlsx",
+  "sheet_name": "eidb-commoditiyx-countrieswise-import",
+  "hs_code": "8112",
+  "hs_description": "Be, Cr, Hf, Re, TI, Cd, Ge, V, Ga, In AND Nb (Nb)ARTICLES OF THESE METALS, INCLUDING WASTE AND SCRAP",
+  "country_original": "CHINA P RP",
+  "report_date": "09 Dec 2026",
+  "currency": "INR",
+  "unit": "Crore",
+  "years": [
+    "2021 - 2022",
+    "2022 - 2023",
+    "2023 - 2024",
+    "2024 - 2025",
+    "2025 - 2026"
+  ],
+  "china_values": [
+    60.32,
+    223.84,
+    182.08,
+    176.93,
+    257.16
+  ],
+  "china_growth_pct": [
+    null,
+    271.08,
+    -18.65,
+    -2.83,
+    45.34
+  ],
+  "india_commodity_total": [
+    217.13,
+    574.17,
+    631.71,
+    650.11,
+    774.26
+  ],
+  "china_share_pct": [
+    27.78,
+    38.98,
+    28.82,
+    27.22,
+    33.21
+  ],
+  "china_all_commodities_total": [
+    705123.13,
+    790931.63,
+    842325.28,
+    959665.71,
+    1164766.65
+  ]
+}

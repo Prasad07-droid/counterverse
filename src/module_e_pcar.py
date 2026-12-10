@@ -10,6 +10,20 @@ from typing import Optional
 import numpy as np
 import logging
 
+try:
+    from src.config import settings as _settings
+    AUTO_SECTOR_SHARE: float = float(getattr(_settings, "auto_sector_share", 0.16))
+    AUTO_SECTOR_SHARE_SOURCE: str = str(
+        getattr(
+            _settings,
+            "auto_sector_share_source",
+            "EY-IESA, 'Semicon India 2.0: From capacity creation to ecosystem leadership' (Automotive = 16% of India semiconductor demand)",
+        )
+    )
+except Exception:
+    AUTO_SECTOR_SHARE = 0.16
+    AUTO_SECTOR_SHARE_SOURCE = "EY-IESA, 'Semicon India 2.0: From capacity creation to ecosystem leadership' (Automotive = 16% of India semiconductor demand)"
+
 logger = logging.getLogger(__name__)
 
 # Sourced from UN Comtrade (India Imports HS 8542, 2022 Full Year: $16.12B USD @ 83.0 INR/USD = ₹1,33,814.34 Crore)
@@ -33,6 +47,9 @@ PCAR_ASSUMPTIONS = {
     "metric_version": METRIC_VERSION,
     "pcar_definition": "PCaR(q) = q-th percentile of total stressed procurement exposure",
     "formula": "drop_pct * effective_base_crore * spot_premium_multiplier U[1.3, 2.8]",
+    "effective_base_formula": "HS8542_baseline * auto_sector_share * market_share * dependency_ratio",
+    "auto_sector_share": AUTO_SECTOR_SHARE,
+    "auto_sector_share_source": AUTO_SECTOR_SHARE_SOURCE,
     "spot_premium_distribution": "Uniform[1.3, 2.8] (spot market surge premium included)",
     "extra_procurement_cost_definition": "Premium-only component: drop_pct * effective_base_crore * (spot_premium_multiplier - 1.0)",
     "industry_baseline_crore": DEFAULT_COMTRADE_HS8542_BASELINE_CRORE,
@@ -91,29 +108,20 @@ def calculate_pcar(
     company_name: str = "Maruti Suzuki",
     baseline_output_value_crore: float = None,
     random_seed: Optional[int] = None,
+    auto_sector_share: Optional[float] = None,
+    calculation_mode: Optional[str] = None,
 ) -> dict:
     """
-    Calculates Procurement Cost-at-Risk (PCaR) metrics based on simulated production drop samples
-    calibrated to India's real semiconductor/IC import baseline, scaled to the company level.
-    
-    Formula:
-      Company Base = Industry_Baseline (₹1,33,814 Cr) × Market_Share% × Chain_Dependency%
-      Company Loss = Production_Drop% × Company Base × Stochastic_Premium_Multiplier U[1.3, 2.8]
-    
-    Args:
-        mc_samples: Numpy array of simulated production drop percentages (or MonteCarloResult dict).
-        baseline_revenue_crore: Baseline semiconductor import turnover in Crore INR 
-                                (Default: ₹1,33,814.34 Crore from UN Comtrade HS 8542).
-        company_name: Target OEM ("Maruti Suzuki", "Hyundai India", "Tata Motors", "Mahindra",
-                      or "Entire Indian Automotive Industry").
-        baseline_output_value_crore: Optional annual output-value baseline for the selected
-                                     scope. When omitted, lost-output-value keys are returned
-                                     as None rather than inferred from procurement spend.
-        random_seed: Optional integer seed for reproducible spot premium draws.
-                     If None, uses mc_samples['random_seed'] if available.
+    Calculates Procurement Cost-at-Risk (PCaR) metrics based on simulated production drop samples.
 
-    Returns:
-        A dictionary of company-allocated financial risk metrics in Crore INR.
+    Methodology Governance:
+      - When called with the default India-wide UN Comtrade HS 8542 baseline and without
+        explicit ``calculation_mode="SCENARIO"`` or ``"CUSTOM_BOM"``, OEM-specific rupee
+        PCaR is marked ``UNAVAILABLE`` (``MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE`` /
+        ``OEM_SPECIFIC_ALLOCATION_UNAVAILABLE``) rather than multiplying national HS 8542
+        imports by passenger-vehicle market share as if it were verified OEM procurement.
+      - When ``calculation_mode="SCENARIO"`` is explicitly requested, computes conditional
+        scenario exposure clearly tagged ``SCENARIO — NOT VERIFIED PROCUREMENT``.
     """
     logger.info(f"Calculating PCaR metrics for enterprise: {company_name}...")
     
@@ -127,7 +135,83 @@ def calculate_pcar(
     profile = OEM_PROFILES.get(company_name, OEM_PROFILES["Maruti Suzuki"])
     market_share = profile["market_share"]
     dependency_ratio = profile["dependency_ratio"]
-    effective_base_crore = baseline_revenue_crore * market_share * dependency_ratio
+    is_comtrade_default = abs(float(baseline_revenue_crore) - DEFAULT_COMTRADE_HS8542_BASELINE_CRORE) < 1.0
+    if calculation_mode is None:
+        effective_mode = "UNAVAILABLE" if is_comtrade_default else "SCENARIO"
+    else:
+        effective_mode = str(calculation_mode).strip().upper()
+        if effective_mode not in {"UNAVAILABLE", "SCENARIO", "CUSTOM_BOM"}:
+            raise ValueError(f"Unsupported calculation_mode '{calculation_mode}'")
+
+    is_maruti = "maruti" in str(company_name).lower()
+    if effective_mode == "UNAVAILABLE":
+        allocation_status = (
+            "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+            if is_maruti
+            else "OEM_SPECIFIC_ALLOCATION_UNAVAILABLE"
+        )
+        return {
+            "company_name": company_name,
+            "pcar_mode": "UNAVAILABLE",
+            "evidence_status": "UNAVAILABLE",
+            "allocation_status": allocation_status,
+            "automotive_end_use_status": "AUTOMOTIVE_END_USE_SHARE_UNAVAILABLE",
+            "national_import_label": "INDIA_WIDE_IMPORT_EXPOSURE",
+            "scenario_label": None,
+            "allocation_unavailable_reason": (
+                "India-wide HS 8542 imports (Rs 1,33,814.34 Cr) represent multi-industry national import "
+                "exposure, not verified OEM procurement. Provide Custom BOM data or explicitly enable "
+                "Scenario mode for unverified what-if modelling."
+            ),
+            "auto_sector_share": None,
+            "auto_sector_share_pct": None,
+            "auto_sector_share_source": AUTO_SECTOR_SHARE_SOURCE,
+            "market_share_pct": round(market_share * 100, 1),
+            "dependency_ratio_pct": round(dependency_ratio * 100, 1),
+            "effective_base_crore": None,
+            "industry_baseline_crore": float(round(baseline_revenue_crore, 2)),
+            "mean_loss_crore": None,
+            "median_loss_crore": None,
+            "pcar_95_crore": None,
+            "pcar_99_crore": None,
+            "worst_case_loss_crore": None,
+            "extra_procurement_cost_mean_crore": None,
+            "extra_procurement_cost_median_crore": None,
+            "extra_procurement_cost_p95_crore": None,
+            "extra_procurement_cost_p99_crore": None,
+            "extra_procurement_cost_worst_case_crore": None,
+            "lost_output_value_mean_crore": None,
+            "lost_output_value_median_crore": None,
+            "lost_output_value_p95_crore": None,
+            "lost_output_value_p99_crore": None,
+            "lost_output_value_worst_case_crore": None,
+            "mean_loss_pct": None,
+            "pcar_95_pct": None,
+            "worst_case_pct": None,
+            "output_value_baseline_crore": (
+                float(round(baseline_output_value_crore, 2))
+                if baseline_output_value_crore is not None else None
+            ),
+            "output_value_status": (
+                "unavailable_without_output_baseline"
+                if baseline_output_value_crore is None
+                else "unavailable_missing_oem_allocation"
+            ),
+            "currency": "INR Crore",
+            "spot_premium_range": [1.3, 2.8],
+            "metric_version": METRIC_VERSION,
+            "assumptions": PCAR_ASSUMPTIONS,
+            "data_provenance": COMTRADE_DATA_PROVENANCE,
+            "_loss_samples": None,
+            "_extra_procurement_cost_samples": None,
+            "_lost_output_value_samples": None,
+        }
+
+    if auto_sector_share is None:
+        effective_auto_share = AUTO_SECTOR_SHARE if is_comtrade_default else 1.0
+    else:
+        effective_auto_share = float(auto_sector_share)
+    effective_base_crore = baseline_revenue_crore * effective_auto_share * market_share * dependency_ratio
     
     # Convert percentage drop to fraction
     drop_fractions = samples_array / 100.0
@@ -164,6 +248,19 @@ def calculate_pcar(
 
     metrics = {
         "company_name": company_name,
+        "pcar_mode": effective_mode,
+        "evidence_status": "SCENARIO" if effective_mode == "SCENARIO" else "SOURCE_BASED_ESTIMATE",
+        "allocation_status": (
+            "SCENARIO_ASSUMPTION_ONLY" if effective_mode == "SCENARIO" else "CUSTOM_BOM_VERIFIED_INPUTS"
+        ),
+        "automotive_end_use_status": (
+            "SCENARIO_BENCHMARK_ONLY" if effective_mode == "SCENARIO" else "CUSTOM_BOM_BASELINE"
+        ),
+        "national_import_label": "INDIA_WIDE_IMPORT_EXPOSURE",
+        "scenario_label": "SCENARIO — NOT VERIFIED PROCUREMENT" if effective_mode == "SCENARIO" else None,
+        "auto_sector_share": float(effective_auto_share),
+        "auto_sector_share_pct": round(effective_auto_share * 100, 1),
+        "auto_sector_share_source": AUTO_SECTOR_SHARE_SOURCE,
         "market_share_pct": round(market_share * 100, 1),
         "dependency_ratio_pct": round(dependency_ratio * 100, 1),
         "effective_base_crore": float(round(effective_base_crore, 2)),
@@ -198,7 +295,7 @@ def calculate_pcar(
             if lost_output_value_samples is not None
             else "not_calculated_missing_output_value_baseline"
         ),
-        "allocation_formula": "Industry_Baseline (₹1,33,814 Cr) × Market_Share% × Chain_Dependency% × Production_Drop% × Premium_Multiplier",
+        "allocation_formula": "Comtrade x Auto Share x Market Share x DR",
         "data_provenance": dict(COMTRADE_DATA_PROVENANCE),
         "metric_version": METRIC_VERSION,
         "assumptions": dict(PCAR_ASSUMPTIONS),
@@ -270,14 +367,75 @@ def calculate_pcar_by_company(
     dependency_ratio = profile["dependency_ratio"]
     allocation_factor = market_share * dependency_ratio
 
-    # 3. Retrieve baseline turnover
+    # 3. Retrieve baseline turnover and auto sector share
     industry_baseline = float(
         macro_pcar_result.get(
             "industry_baseline_crore",
-            macro_pcar_result.get("effective_base_crore", DEFAULT_COMTRADE_HS8542_BASELINE_CRORE)
+            macro_pcar_result.get("effective_base_crore") or DEFAULT_COMTRADE_HS8542_BASELINE_CRORE
         )
     )
-    effective_company_base = industry_baseline * allocation_factor
+    is_maruti = "maruti" in canonical_name.lower()
+    if (
+        macro_pcar_result.get("pcar_mode") == "UNAVAILABLE"
+        or macro_pcar_result.get("pcar_95_crore") is None
+    ):
+        allocation_status = (
+            "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+            if is_maruti
+            else "OEM_SPECIFIC_ALLOCATION_UNAVAILABLE"
+        )
+        return {
+            "company_name": canonical_name,
+            "pcar_mode": "UNAVAILABLE",
+            "evidence_status": "UNAVAILABLE",
+            "allocation_status": allocation_status,
+            "automotive_end_use_status": macro_pcar_result.get(
+                "automotive_end_use_status", "AUTOMOTIVE_END_USE_SHARE_UNAVAILABLE"
+            ),
+            "national_import_label": "INDIA_WIDE_IMPORT_EXPOSURE",
+            "scenario_label": None,
+            "allocation_unavailable_reason": macro_pcar_result.get(
+                "allocation_unavailable_reason",
+                "OEM-specific rupee PCaR UNAVAILABLE — procurement/BOM evidence required.",
+            ),
+            "auto_sector_share": None,
+            "auto_sector_share_pct": None,
+            "auto_sector_share_source": macro_pcar_result.get("auto_sector_share_source", AUTO_SECTOR_SHARE_SOURCE),
+            "market_share_pct": round(market_share * 100, 1),
+            "dependency_ratio_pct": round(dependency_ratio * 100, 1),
+            "allocation_factor": round(allocation_factor, 4),
+            "effective_base_crore": None,
+            "industry_baseline_crore": float(round(industry_baseline, 2)),
+            "mean_loss_crore": None,
+            "median_loss_crore": None,
+            "pcar_95_crore": None,
+            "pcar_99_crore": None,
+            "worst_case_loss_crore": None,
+            "extra_procurement_cost_mean_crore": None,
+            "extra_procurement_cost_median_crore": None,
+            "extra_procurement_cost_p95_crore": None,
+            "extra_procurement_cost_p99_crore": None,
+            "extra_procurement_cost_worst_case_crore": None,
+            "lost_output_value_mean_crore": None,
+            "lost_output_value_median_crore": None,
+            "lost_output_value_p95_crore": None,
+            "lost_output_value_p99_crore": None,
+            "lost_output_value_worst_case_crore": None,
+            "lost_output_value_status": "unavailable_missing_oem_allocation",
+            "allocation_formula": "UNAVAILABLE — procurement/BOM evidence required",
+            "data_provenance": macro_pcar_result.get("data_provenance", dict(COMTRADE_DATA_PROVENANCE)),
+            "metric_version": METRIC_VERSION,
+            "assumptions": macro_pcar_result.get("assumptions", dict(PCAR_ASSUMPTIONS)),
+            "macro_reference": {
+                "macro_mean_loss_crore": None,
+                "macro_pcar_95_crore": None,
+                "macro_pcar_99_crore": None,
+            },
+        }
+
+    raw_auto_share = macro_pcar_result.get("auto_sector_share")
+    auto_sector_share = float(AUTO_SECTOR_SHARE if raw_auto_share is None else raw_auto_share)
+    effective_company_base = industry_baseline * auto_sector_share * allocation_factor
 
     # 4. Calculate company PCaR using the SAME formula as macro PCaR
     # If raw macro loss samples are available, derive empirical percentiles directly:
@@ -359,6 +517,15 @@ def calculate_pcar_by_company(
 
     metrics = {
         "company_name": canonical_name,
+        "pcar_mode": macro_pcar_result.get("pcar_mode", "SCENARIO"),
+        "evidence_status": macro_pcar_result.get("evidence_status", "SCENARIO"),
+        "allocation_status": macro_pcar_result.get("allocation_status", "SCENARIO_ASSUMPTION_ONLY"),
+        "automotive_end_use_status": macro_pcar_result.get("automotive_end_use_status", "SCENARIO_BENCHMARK_ONLY"),
+        "national_import_label": macro_pcar_result.get("national_import_label", "INDIA_WIDE_IMPORT_EXPOSURE"),
+        "scenario_label": macro_pcar_result.get("scenario_label", "SCENARIO — NOT VERIFIED PROCUREMENT"),
+        "auto_sector_share": float(auto_sector_share),
+        "auto_sector_share_pct": round(auto_sector_share * 100, 1),
+        "auto_sector_share_source": macro_pcar_result.get("auto_sector_share_source", AUTO_SECTOR_SHARE_SOURCE),
         "market_share_pct": round(market_share * 100, 1),
         "dependency_ratio_pct": round(dependency_ratio * 100, 1),
         "allocation_factor": round(allocation_factor, 4),
@@ -369,7 +536,7 @@ def calculate_pcar_by_company(
         "pcar_95_crore": float(round(pcar_95, 2)),
         "pcar_99_crore": float(round(pcar_99, 2)),
         "worst_case_loss_crore": float(round(worst_case, 2)),
-        "allocation_formula": "Industry_Baseline (₹1,33,814 Cr) × Market_Share% × Chain_Dependency% × Production_Drop% × Premium_Multiplier",
+        "allocation_formula": "Comtrade x Auto Share x Market Share x DR",
         "data_provenance": macro_pcar_result.get("data_provenance", dict(COMTRADE_DATA_PROVENANCE)),
         "metric_version": METRIC_VERSION,
         "assumptions": macro_pcar_result.get("assumptions", dict(PCAR_ASSUMPTIONS)),
@@ -570,6 +737,13 @@ def calculate_pcar_custom_bom(
     metrics = {
         "company_name": company_name,
         "bom_type": "custom",
+        "pcar_mode": "CUSTOM_BOM",
+        "evidence_status": "SOURCE_BASED_ESTIMATE",
+        "allocation_status": "CUSTOM_BOM_VERIFIED_INPUTS",
+        "automotive_end_use_status": "CUSTOM_BOM_BASELINE",
+        "national_import_label": "CUSTOM_BOM_BASELINE",
+        "input_source": "user_supplied_bom",
+        "scenario_label": None,
         "total_baseline_crore": float(round(total_baseline_crore, 2)),
         "effective_base_crore": float(round(total_baseline_crore, 2)),
         "num_components": len(bom_components),
@@ -639,6 +813,31 @@ def compute_pcar_attribution(
     on suppressed signals, but prevents baseline model floor from being attributed
     as event-caused financial loss.
     """
+    if (
+        baseline_pcar.get("pcar_mode") == "UNAVAILABLE"
+        or scenario_pcar.get("pcar_mode") == "UNAVAILABLE"
+        or baseline_pcar.get("pcar_95_crore") is None
+        or scenario_pcar.get("pcar_95_crore") is None
+    ):
+        return {
+            "risk_state": risk_state,
+            "pcar_mode": "UNAVAILABLE",
+            "baseline_mean_loss_crore": None,
+            "baseline_pcar_95_crore": None,
+            "baseline_pcar_99_crore": None,
+            "scenario_mean_loss_crore": None,
+            "scenario_pcar_95_crore": None,
+            "scenario_pcar_99_crore": None,
+            "incremental_mean_loss_crore": None,
+            "incremental_pcar_95_crore": None,
+            "incremental_pcar_99_crore": None,
+            "event_attributable_pcar_eligible": False,
+            "event_attributable_mean_loss_crore": None,
+            "event_attributable_pcar_95_crore": None,
+            "pcar_attribution_status": "unavailable_missing_oem_allocation",
+            "pcar_attribution_label": "OEM-specific rupee PCaR UNAVAILABLE — procurement/BOM evidence required",
+        }
+
     base_mean = round(float(baseline_pcar.get("mean_loss_crore", 0.0)), 2)
     base_p95 = round(float(baseline_pcar.get("pcar_95_crore", 0.0)), 2)
     base_p99 = round(float(baseline_pcar.get("pcar_99_crore", 0.0)), 2)

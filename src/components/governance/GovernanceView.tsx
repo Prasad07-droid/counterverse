@@ -305,7 +305,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
             <div className="flex items-start gap-2.5">
               <span className="h-1.5 w-1.5 rounded-full bg-[#00c8ff] shrink-0 mt-1.5" />
               <p>
-                <strong className="text-[#f7f7f7]">Cached Baselines &amp; Disclosed Assumptions:</strong> Macro baselines use cached 2022 UN Comtrade import figures (HS 8542 and broad-basket HS 8112) alongside SIAM FY24 market-share references, while OEM dependency ratios (0.38–0.45) and Monte Carlo spot premiums (Uniform[1.3, 2.8]) are heuristic/calibrated assumptions with primary-source citations tracked in <code>HUMAN_TODO.md</code>.
+                <strong className="text-[#f7f7f7]">Cached Baselines &amp; Disclosed Assumptions:</strong> Trade baseline vintage is 2022 (cached UN Comtrade HS 8542 and broad-basket HS 8112 imports) alongside SIAM FY24 market-share references. Baseline = top-down macro × market share × dependency (pilot simplification), with heuristic OEM dependency ratios (0.38–0.45). Production-drop % converts to cost only via the spot-premium assumption (Uniform[1.3, 2.8], mean 2.05×; not a fitted margin model), with primary-source citations tracked in <code>HUMAN_TODO.md</code>.
               </p>
             </div>
 
@@ -454,6 +454,57 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
         <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-3">
           <span className="text-[10px] text-[#666666] uppercase block">API Backend</span>
           <span className="font-mono text-xs font-bold text-[#f5a623] mt-1 block">Local Demo</span>
+        </div>
+      </section>
+
+      {/* 6. Data Limitations & Transparency + Realistic Future Improvements */}
+      <section
+        aria-label="Data Limitations and Transparency"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+      >
+        <div className="lg:col-span-7 rounded-lg border border-[#222222] bg-[#070707] p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-[#1a1a1a] pb-3">
+            <h2 className="text-sm font-semibold text-[#f7f7f7]">
+              Data Limitations &amp; Transparency
+            </h2>
+            <span className="rounded px-2 py-0.5 text-[10px] font-mono border border-[#f5a623]/40 bg-[#f5a623]/10 text-[#f5a623]">
+              Academic Prototype Disclosures
+            </span>
+          </div>
+          <ol className="list-decimal list-inside space-y-1.5 text-xs text-[#a5a5a5] leading-relaxed">
+            <li>UN Comtrade data uses a cached 2022 full-year baseline (HS 8542: ₹133,814.34 Cr; HS 8112: ₹552.84 Cr; USD/INR = 83.0), not live import feeds.</li>
+            <li>SIAM September 2021 production data (-37.46% YoY) is used strictly for historical backtesting.</li>
+            <li>SIAM FY2023-24 passenger-vehicle market shares are separate from the 2021 historical backtest.</li>
+            <li>Confidential OEM procurement contracts, tier-2 pricing, and factory ERP/MES inventory telemetry are unavailable.</li>
+            <li>OEM dependency ratios (0.38–0.45) and automotive sector share (16%, EY–IESA Semicon India 2.0) are sector-level assumptions, not OEM-level BOM data; DR and auto share are both assumptions and compound.</li>
+            <li>Live GDELT 2.0 requests may fail due to SSL handshake timeouts, triggering SQLite/RSS fallbacks.</li>
+            <li>Google News RSS redirect URLs may remain unresolved (`original_url_resolved = false`), preserving RSS metadata disclosure.</li>
+            <li>The 30-node / 69-edge NetworkX grounding graph is a static domain model (`31f67108669b9208`), not a live supplier directory.</li>
+            <li>Monte Carlo continuous-state parameters and spot premiums (`Uniform[1.3, 2.8]`) are calibrated stress-test assumptions, not empirically fitted econometric distributions.</li>
+            <li>The system is an academic pilot/prototype, not production-certified enterprise software.</li>
+            <li>TRADESTAT (Ministry of Commerce EIDB) is integrated as a separate China-focused official trade layer: HS 8541, HS 8542, and HS 8112 are kept separate; HS 8112 is a broad metal category (Gallium/Germanium not isolated); monthly and port/state workbooks are missing and disclosed; national imports do not establish OEM BOM dependency.</li>
+            <li>Automotive End-Use Intelligence Layer (`data/tradestat/automotive_end_use/`): connects TRADESTAT with MoSPI SUT (2022-23 &amp; 2023-24 `Manufacture of Transport`), EY-IESA (16% India auto semi share, 2025), ICRA (12% FY26E auto E&amp;E share), and PIB/SIAM production as a separate evidence layer; `CHINA_ORIGIN_AUTOMOTIVE_ALLOCATION_UNAVAILABLE` and `GALLIUM_GERMANIUM_SPECIFIC_VALUE_UNAVAILABLE` are disclosed rather than imputed.</li>
+          </ol>
+        </div>
+
+        <div className="lg:col-span-5 rounded-lg border border-[#222222] bg-[#070707] p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-[#1a1a1a] pb-3">
+            <h2 className="text-sm font-semibold text-[#f7f7f7]">
+              Realistic Future Improvements
+            </h2>
+            <span className="rounded px-2 py-0.5 text-[10px] font-mono border border-[#00c8ff]/40 bg-[#00c8ff]/10 text-[#00c8ff]">
+              PROPOSED / FUTURE WORK
+            </span>
+          </div>
+          <ul className="space-y-1.5 text-xs text-[#a5a5a5] leading-relaxed">
+            <li>• Newer public UN Comtrade annual &amp; monthly trade releases (2023–2025+) and finer HS-8/HS-10 sub-basket coverage.</li>
+            <li>• More reliable multi-provider news ingestion and automated multi-source corroboration workflows.</li>
+            <li>• Empirical disruption-duration estimation and additional multi-year historical backtesting.</li>
+            <li>• Authorized OEM procurement / ERP inventory integration and expanded graph validation.</li>
+          </ul>
+          <p className="text-[11px] font-mono text-[#f5a623] pt-2 border-t border-[#1a1a1a]">
+            Status: Proposed roadmap items — NOT currently operational.
+          </p>
         </div>
       </section>
     </div>

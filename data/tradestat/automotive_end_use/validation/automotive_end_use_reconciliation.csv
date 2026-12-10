@@ -1,0 +1,16 @@
+financial_year,hs_code,annual_imports_india_inr_cr,country_imports_india_inr_cr,china_imports_inr_cr,reconciliation_status,notes
+2021-22,8542,101738.7,101738.7,36690.42,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2022-23,8542,129702.16,129702.16,37680.09,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2023-24,8542,171482.13,171482.13,49300.0,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2024-25,8542,208611.71,208611.71,69420.77,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2025-26,8542,268234.92,268234.92,78983.51,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2021-22,8541,59521.26,59521.26,49840.21,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2022-23,8541,30553.72,30553.72,15428.15,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2023-24,8541,66034.64,66034.64,36767.22,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2024-25,8541,48017.62,48017.62,30747.13,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2025-26,8541,,54543.0,26566.02,KNOWN_SOURCE_SCOPE_DIFFERENCE,annual_imports.csv omits 8541 2025-26; India total sourced from annual_country_imports.csv.
+2021-22,8112,217.13,217.13,60.32,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2022-23,8112,574.17,574.17,223.84,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2023-24,8112,631.71,631.71,182.08,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2024-25,8112,650.11,650.11,176.93,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.
+2025-26,8112,774.26,774.26,257.16,MATCH,Exact match between annual_imports.csv and annual_country_imports.csv.

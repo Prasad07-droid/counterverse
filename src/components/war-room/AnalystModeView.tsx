@@ -26,8 +26,8 @@ interface AnalystModeViewProps {
   activeAnalysis: any;
   p95DropPct: number;
   meanDropPct: number;
-  currentP95PCaR: number;
-  currentMeanLoss: number;
+  currentP95PCaR: number | null;
+  currentMeanLoss: number | null;
 }
 
 export const AnalystModeView: React.FC<AnalystModeViewProps> = ({
@@ -123,11 +123,13 @@ export const AnalystModeView: React.FC<AnalystModeViewProps> = ({
       },
       pcar_financial_quantification: {
         target_oem: selectedOEM.name,
+        allocation_status: selectedOEM.allocationStatus || 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE',
         market_share_pct: selectedOEM.marketSharePct,
         dependency_ratio_pct: selectedOEM.dependencyRatioPct,
         allocated_baseline_crore: selectedOEM.allocatedBaselineCr,
         macro_baseline_crore: MACRO_BASELINE_CRORE,
-        formula: 'Allocated_Baseline × (P95_Drop / 100) × 2.05 Spot Premium Multiplier',
+        macro_baseline_label: 'INDIA_WIDE_IMPORT_EXPOSURE',
+        formula: 'Exposed_Spend x (P95_Drop/100) x 2.05 | Mean: Exposed_Spend x (Mean_Drop/100) x 2.05 (Scenario / Custom BOM only)',
         pcar_95_crore: currentP95PCaR,
         mean_loss_crore: currentMeanLoss,
         fx_rates: {

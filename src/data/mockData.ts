@@ -11,6 +11,7 @@ import {
 } from '../types';
 
 export const MACRO_BASELINE_CRORE = 133814; // UN Comtrade 2022 full year audited HS 8542 baseline
+export const AUTO_SECTOR_SHARE = 0.16; // EY-IESA Semicon India 2.0: Automotive = 16% of India semiconductor demand
 
 export const OEM_PROFILES: Record<OEMKey, OEMProfile> = {
   maruti: {
@@ -20,7 +21,9 @@ export const OEM_PROFILES: Record<OEMKey, OEMProfile> = {
     marketSharePct: 41.7,
     dependencyRatio: 0.38,
     dependencyRatioPct: 38,
-    allocatedBaselineCr: 21204, // 133814 * 0.417 * 0.38 = 21,204 Cr
+    allocatedBaselineCr: null,
+    scenarioBaselineCr: 3393, // Unverified scenario reference only (133814.34 * 0.16 * 0.417 * 0.38)
+    allocationStatus: 'MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE',
     description: "India's largest passenger vehicle automaker; high-volume production with lean inventory.",
   },
   hyundai: {
@@ -30,7 +33,9 @@ export const OEM_PROFILES: Record<OEMKey, OEMProfile> = {
     marketSharePct: 14.6,
     dependencyRatio: 0.42,
     dependencyRatioPct: 42,
-    allocatedBaselineCr: 8206,
+    allocatedBaselineCr: null,
+    scenarioBaselineCr: 1313,
+    allocationStatus: 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE',
     description: 'Second largest automaker; dense electronic microcontroller and telematics integration.',
   },
   tata: {
@@ -40,7 +45,9 @@ export const OEM_PROFILES: Record<OEMKey, OEMProfile> = {
     marketSharePct: 13.9,
     dependencyRatio: 0.45,
     dependencyRatioPct: 45,
-    allocatedBaselineCr: 8370,
+    allocatedBaselineCr: null,
+    scenarioBaselineCr: 1339,
+    allocationStatus: 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE',
     description: 'Electric vehicle market leader (~70% EV market); highest semiconductor density per vehicle.',
   },
   mahindra: {
@@ -50,7 +57,9 @@ export const OEM_PROFILES: Record<OEMKey, OEMProfile> = {
     marketSharePct: 11.2,
     dependencyRatio: 0.44,
     dependencyRatioPct: 44,
-    allocatedBaselineCr: 6594,
+    allocatedBaselineCr: null,
+    scenarioBaselineCr: 1055,
+    allocationStatus: 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE',
     description: 'SUV segment leader; heavily affected by microcontroller allocation in historical shocks.',
   },
   macro: {
@@ -60,8 +69,10 @@ export const OEM_PROFILES: Record<OEMKey, OEMProfile> = {
     marketSharePct: 100.0,
     dependencyRatio: 1.0,
     dependencyRatioPct: 100,
-    allocatedBaselineCr: MACRO_BASELINE_CRORE,
-    description: '100% aggregate Indian automotive passenger vehicle semiconductor exposure.',
+    allocatedBaselineCr: null,
+    scenarioBaselineCr: 21410,
+    allocationStatus: 'AUTOMOTIVE_END_USE_SHARE_UNAVAILABLE',
+    description: 'India-wide HS 8542 import exposure; 16% EY-IESA share is a scenario benchmark only, not verified HS 8542 end-use.',
   },
 };
 

@@ -40,7 +40,7 @@ export const Shell: React.FC<ShellProps> = ({
   const selectedOEM = OEM_PROFILES[selectedOEMKey];
 
   return (
-    <div className="min-h-screen bg-black text-[#f7f7f7] cv-grid-bg flex flex-col lg:flex-row">
+    <div className="h-screen overflow-hidden bg-black text-[#f7f7f7] cv-grid-bg flex flex-col lg:flex-row">
       {/* Sidebar (Desktop fixed, Mobile drawer) */}
       <Sidebar
         currentView={currentView}
@@ -55,7 +55,7 @@ export const Shell: React.FC<ShellProps> = ({
       />
 
       {/* Main Workspace */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Mobile Header Bar (Only visible < lg) */}
         <div className="flex items-center justify-between border-b border-[#222222] bg-[#070707] px-4 py-3 lg:hidden">
           <div className="flex items-center gap-2.5">
@@ -64,7 +64,7 @@ export const Shell: React.FC<ShellProps> = ({
                 <polygon points="12 4 21 20 3 20" />
               </svg>
             </div>
-            <span className="font-bold text-sm text-[#f7f7f7] tracking-tight">Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing</span>
+            <span className="font-bold text-sm text-[#f7f7f7] tracking-tight">Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions</span>
           </div>
 
           <button
@@ -85,7 +85,7 @@ export const Shell: React.FC<ShellProps> = ({
         />
 
         {/* Viewport Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 min-h-0 overflow-y-auto p-4 pb-6 sm:p-6 sm:pb-6 lg:p-8 lg:pb-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
       </div>

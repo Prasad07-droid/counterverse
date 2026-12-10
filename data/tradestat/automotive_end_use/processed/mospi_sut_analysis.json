@@ -1,0 +1,44 @@
+{
+  "layer": "automotive_end_use_intelligence",
+  "generated_at_utc": "2026-12-09T18:46:56.333056+00:00",
+  "sut_dimensions": "155 products x 67 industries (2022-23 base)",
+  "transport_industry_summary": {
+    "2022-23": {
+      "financial_year": "2022-23",
+      "industry_column": "Manufacture of Transport",
+      "total_output_inr_cr": 1832168.9118910115,
+      "total_intermediate_consumption_inr_cr": 1477208.1700293452,
+      "total_gva_inr_cr": 354960.7418616663
+    },
+    "2023-24": {
+      "financial_year": "2023-24",
+      "industry_column": "Manufacture of Transport",
+      "total_output_inr_cr": 1982464.0,
+      "total_intermediate_consumption_inr_cr": 1548310.4535689391,
+      "total_gva_inr_cr": 434154.252548259
+    }
+  },
+  "nearest_electronic_proxy_sl_114": {
+    "2022-23": {
+      "product": "Other electrical machinery",
+      "automotive_consumption_inr_cr": 35838.612010154444,
+      "total_product_ic_inr_cr": 249773.70394041025,
+      "automotive_input_share_pct": 14.3484,
+      "automotive_input_intensity_pct": 2.4261,
+      "product_imports_inr_cr": 119814.65048966534
+    },
+    "2023-24": {
+      "product": "Other electrical machinery",
+      "automotive_consumption_inr_cr": 21248.0,
+      "total_product_ic_inr_cr": 283114.3941035886,
+      "automotive_input_share_pct": 7.5051,
+      "automotive_input_intensity_pct": 1.3723,
+      "product_imports_inr_cr": 143494.454448
+    }
+  },
+  "classification_limitations": [
+    "Manufacture of Transport combines Motor vehicles, Motor cycles & scooters, Bicycles, Rail, Ships, and Aircraft.",
+    "SUT product classification (NPCMS 2011) does not isolate HS 8542, HS 8541, or Gallium/Germanium (HS 8112).",
+    "Automotive Industry Intermediate Input Share (%) and Automotive Input Intensity (%) are distinct non-interchangeable ratios."
+  ]
+}

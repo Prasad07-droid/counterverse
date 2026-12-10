@@ -7,7 +7,8 @@ import {
   Layers,
   Settings,
   ChevronDown,
-  X
+  X,
+  Globe2
 } from 'lucide-react';
 import { NavView, OEMKey, ExtractionEngine } from '../../types';
 import { OEM_PROFILES } from '../../data/mockData';
@@ -53,6 +54,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: '03 — Governance & Model Validation',
       icon: <FileCheck2 className="h-4 w-4" />,
     },
+    {
+      id: 'tradestat',
+      label: '04 — TRADESTAT Intelligence',
+      icon: <Globe2 className="h-4 w-4" />,
+    },
   ];
 
   return (
@@ -88,7 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <div>
                 <h1 className="text-base font-bold tracking-tight text-[#f7f7f7]">
-                  Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing
+                  Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions
                 </h1>
                 <p className="text-[10px] font-semibold tracking-wider text-[#666666] uppercase">
                   SUPPLY CHAIN INTELLIGENCE

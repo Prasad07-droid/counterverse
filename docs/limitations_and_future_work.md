@@ -222,3 +222,17 @@ For every constraint, a concrete **Engineering Solution & Enterprise Fix** is sp
 
 * **Q: "Why did you calibrate against only 2021 SIAM data? Can this predict a Red Sea blockade?"**
   * *Defense:* "Single-event calibration demonstrates parameter plausibility, not generalized out-of-sample validity (Limitation #11). The 2021 SIAM benchmark served as an empirical sanity check within $\pm 5\text{pp}$. Real-world generalization requires multi-crisis benchmarking across earthquake, conflict, and regulatory embargo archetypes."
+
+---
+
+## Evaluator Transparency & Future Roadmap Status
+
+- **ALREADY IMPLEMENTED:** Core Modules A–E, Module F (`src/module_f_ops_sim.py`) inventory conservation & BOM bottlenecking, Custom BOM upload, JWT/RBAC, and PDF reporting.
+- **NEWLY IMPLEMENTED:**
+  - **Disruption Duration Impact Analysis** (`7/14/30/60/90` days) via `POST /api/v1/duration-impact` and `FinancialExposureView.tsx`.
+  - **Temporal Context & News Freshness Classification** (`0–7` days Fresh, `8–30` days Aging, `>30` days Historical, `Unverified Date`) in `src/news_verification.py`, `FinancialExposureView.tsx`, and `src/module_i_report.py`.
+  - **Data Limitations & Transparency** (10-point disclosure) in `GovernanceView.tsx`.
+- **PROPOSED / FUTURE WORK:** Live UN Comtrade API refresh (post-2022), real-time OEM ERP/MES inventory feeds, Neo4j multi-tier supplier graph, and empirical spot-premium fitting.
+- **Automotive Sector Share Assumption (`auto_sector_share = 0.16`):** Auto share (16%, EY–IESA *Semicon India 2.0: From capacity creation to ecosystem leadership*) is a sourced sector-level assumption, not OEM-level BOM data; DR (0.38–0.45) and auto share are both assumptions and compound (`HS8542 × 0.16 × Market_Share × DR`). Sensitivity bounds (`10% / 16% / 25%`) are provided via `scripts/sensitivity_auto_share.py`.
+- **TRADESTAT Governance & Limitations:** Official DGCI&S/EIDB workbooks are integrated in `data/tradestat/` as a separate China-focused layer (never overwriting 2022 UN Comtrade or PCaR). HS 8541, HS 8542, and HS 8112 are separate; HS 8112 is a broad metal category; monthly and port/state workbooks are not present and are explicitly disclosed; national import totals do not establish OEM BOM dependency.
+- **Automotive End-Use Intelligence Layer (`data/tradestat/automotive_end_use/`):** Connects TRADESTAT with MoSPI SUT (2022–23 & 2023–24 `Manufacture of Transport` vs `Other electrical machinery` Sl. 114 proxy), EY–IESA (16% Indian auto semiconductor market share, 2025), ICRA (12% FY26E auto E&E share), and PIB/SIAM production without altering PCaR, risk scoring, Dependency Ratios, or Monte Carlo outputs. `CHINA_ORIGIN_AUTOMOTIVE_ALLOCATION_UNAVAILABLE` and `GALLIUM_GERMANIUM_SPECIFIC_VALUE_UNAVAILABLE` are explicitly preserved as `null`/`N/A`.

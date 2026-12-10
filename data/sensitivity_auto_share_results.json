@@ -1,0 +1,96 @@
+{
+  "metadata": {
+    "hs8542_baseline_crore": 133814.34,
+    "mc_n_samples": 10000,
+    "mc_seed": 42,
+    "shares": {
+      "low": 0.1,
+      "default": 0.16,
+      "high": 0.25
+    },
+    "source": "EY-IESA, 'Semicon India 2.0: From capacity creation to ecosystem leadership' (Automotive = 16% of India semiconductor demand); sensitivity bounds 10%-25%",
+    "note": "Auto share is a sourced sector-level assumption, not OEM-level BOM data; DR and auto share are both assumptions and compound."
+  },
+  "oems": {
+    "Maruti Suzuki": {
+      "low": {
+        "auto_sector_share": 0.1,
+        "effective_base_crore": 2120.42,
+        "mean_loss_crore": 605.64,
+        "pcar_95_crore": 1112.04
+      },
+      "default": {
+        "auto_sector_share": 0.16,
+        "effective_base_crore": 3392.68,
+        "mean_loss_crore": 969.02,
+        "pcar_95_crore": 1779.26
+      },
+      "high": {
+        "auto_sector_share": 0.25,
+        "effective_base_crore": 5301.06,
+        "mean_loss_crore": 1514.1,
+        "pcar_95_crore": 2780.09
+      }
+    },
+    "Tata Motors": {
+      "low": {
+        "auto_sector_share": 0.1,
+        "effective_base_crore": 837.01,
+        "mean_loss_crore": 239.07,
+        "pcar_95_crore": 438.96
+      },
+      "default": {
+        "auto_sector_share": 0.16,
+        "effective_base_crore": 1339.21,
+        "mean_loss_crore": 382.51,
+        "pcar_95_crore": 702.34
+      },
+      "high": {
+        "auto_sector_share": 0.25,
+        "effective_base_crore": 2092.52,
+        "mean_loss_crore": 597.67,
+        "pcar_95_crore": 1097.4
+      }
+    },
+    "Mahindra": {
+      "low": {
+        "auto_sector_share": 0.1,
+        "effective_base_crore": 659.44,
+        "mean_loss_crore": 188.35,
+        "pcar_95_crore": 345.84
+      },
+      "default": {
+        "auto_sector_share": 0.16,
+        "effective_base_crore": 1055.1,
+        "mean_loss_crore": 301.36,
+        "pcar_95_crore": 553.34
+      },
+      "high": {
+        "auto_sector_share": 0.25,
+        "effective_base_crore": 1648.59,
+        "mean_loss_crore": 470.87,
+        "pcar_95_crore": 864.59
+      }
+    },
+    "Hyundai India": {
+      "low": {
+        "auto_sector_share": 0.1,
+        "effective_base_crore": 820.55,
+        "mean_loss_crore": 234.37,
+        "pcar_95_crore": 430.33
+      },
+      "default": {
+        "auto_sector_share": 0.16,
+        "effective_base_crore": 1312.88,
+        "mean_loss_crore": 374.99,
+        "pcar_95_crore": 688.53
+      },
+      "high": {
+        "auto_sector_share": 0.25,
+        "effective_base_crore": 2051.37,
+        "mean_loss_crore": 585.92,
+        "pcar_95_crore": 1075.82
+      }
+    }
+  }
+}

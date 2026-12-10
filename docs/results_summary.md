@@ -85,3 +85,13 @@ This system does **not** report statistical forecasts of future IIP.
 
 **To be updated:** Record feedback here after conversation, even informally. Format: [Expert background] + [Key feedback points] + [Any assumption flagged as unrealistic].
 
+---
+
+## Evaluator Enhancements Summary
+
+- **ALREADY IMPLEMENTED:** Core Modules A–E (`0.933` Macro F1, `100%` Recall, `-2.8pp` SIAM 2021 P95 calibration gap), Module F operational simulation, Custom BOM upload, JWT/RBAC, PDF reporting.
+- **NEWLY IMPLEMENTED:**
+  - **Disruption Duration Impact Analysis (`7/14/30/60/90` days):** Reuses Module F day-by-day inventory conservation via `POST /api/v1/duration-impact` and `FinancialExposureView.tsx` (chart + breakdown + CSV/JSON export).
+  - **Temporal Context & Freshness:** Configurable news freshness threshold (`7` days default) and explicit `"Scenario-Based Financial Forecast — Not a Guaranteed Prediction"` labeling across UI and PDF.
+  - **Data Limitations & Transparency:** Explicit 10-point limitation block and **PROPOSED / FUTURE WORK** separation in `GovernanceView.tsx`.
+

@@ -17,7 +17,7 @@ export const TopScopeBar: React.FC<TopScopeBarProps> = ({
 }) => {
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[#222222] bg-[#070707]/90 backdrop-blur-md px-4 py-2.5 sm:px-6">
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between text-xs overflow-x-auto no-scrollbar">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between text-xs">
         {/* Left: Scope details */}
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
           <div className="inline-flex items-center gap-1.5 font-medium text-[#1787ff] text-[11px] tracking-wider uppercase">
@@ -41,7 +41,7 @@ export const TopScopeBar: React.FC<TopScopeBarProps> = ({
         </div>
 
         {/* Center: Mode Toggle (Phase 6) */}
-        <div className="flex items-center rounded border border-[#222222] bg-[#0c0c0c] p-0.5 text-[11px] font-sans">
+        <div className="flex items-center shrink-0 rounded border border-[#222222] bg-[#0c0c0c] p-0.5 text-[11px] font-sans">
           <button
             type="button"
             onClick={() => onToggleMode && onToggleMode('decision')}
@@ -70,19 +70,27 @@ export const TopScopeBar: React.FC<TopScopeBarProps> = ({
 
         {/* Right: Baselines */}
         <div className="flex items-center gap-3 shrink-0 text-[11px] font-mono">
-          <div className="flex items-center gap-1.5 text-[#a5a5a5]">
-            <span className="text-[#666666]">Allocated:</span>
-            <strong className="text-[#f7f7f7]">
-              {formatCurrencyValue(selectedOEM.allocatedBaselineCr, 'INR')}
+          <div
+            className="flex items-center gap-1.5 text-[#a5a5a5]"
+            title={selectedOEM.allocationStatus || 'OEM-specific procurement/BOM evidence required'}
+          >
+            <span className="text-[#666666]">OEM PCaR:</span>
+            <strong className={selectedOEM.allocatedBaselineCr != null ? 'text-[#f7f7f7]' : 'text-[#f5a623]'}>
+              {selectedOEM.allocatedBaselineCr != null
+                ? formatCurrencyValue(selectedOEM.allocatedBaselineCr, 'INR')
+                : 'UNAVAILABLE'}
             </strong>
           </div>
 
           <span className="text-[#3a3a3a]">|</span>
 
-          <div className="flex items-center gap-1.5 text-[#a5a5a5]" title="UN Comtrade 2022 Audited Full Year HS 8542 Baseline">
+          <div className="flex items-center gap-1.5 text-[#a5a5a5]" title="UN Comtrade 2022 Audited Full Year HS 8542 — INDIA-WIDE IMPORT EXPOSURE (not automotive/OEM consumption)">
             <Database className="h-3 w-3 text-[#666666]" />
-            <span className="text-[#666666]">Macro:</span>
+            <span className="text-[#666666]">India HS8542:</span>
             <span className="text-[#a5a5a5]">{formatCurrencyValue(MACRO_BASELINE_CRORE, 'INR')}</span>
+            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1 py-0.5 text-[8px] text-[#94a3b8]">
+              INDIA-WIDE IMPORT EXPOSURE
+            </span>
           </div>
         </div>
       </div>

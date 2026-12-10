@@ -541,75 +541,194 @@ def simulate_causal_impact(signal: dict) -> dict:
 
 def compute_cost_adjusted_recommendation(
     risk_score: float,
-    pcar_mean_crore: float = 0.0,
-    mitigation_options: list = None
+    pcar_mean_crore: Optional[float] = None,
+    mitigation_options: list = None,
+    event_verification_status: str = "UNVERIFIED",
+    has_verified_exposure: bool = False,
+    supplier_dependency_ratio: Optional[float] = None,
+    use_scenario_assumptions: bool = False,
 ) -> dict:
     """
-    Computes cost-benefit adjusted recommendation.
-    Threshold-only recommendation (AlMahri): 
-      risk >= 0.60 -> Dual Source
-      risk >= 0.45 -> Buffer
-      risk < 0.45  -> Monitor
-    
-    Cost-adjusted recommendation factors in implementation cost:
-      - Monitor: ₹0 Cr implementation cost, leaves 100% PCaR at risk
-      - Buffer Inventory: ~₹15 Cr holding cost, reduces PCaR by ~40%
-      - Qualify Dual Source: ~₹45 Cr qualification cost, reduces PCaR by ~70%
-    
-    Net benefit = (PCaR * risk_reduction) - implementation_cost
-    Best action = argmax(net_benefit)
-    
-    NOTE: All cost estimates are illustrative assumptions for decision 
-    support demonstration. Not empirically calibrated to specific OEM financials.
+    Computes cost-benefit adjusted recommendation and evidence-gated operational directive.
+
+    Rules:
+      - If pcar_mean_crore is None (UNAVAILABLE), avoided_loss_crore = None,
+        net_benefit_crore = None, benefit_status = "NOT_CALCULABLE", reason = "PCAR_UNAVAILABLE".
+      - If risk_reduction is None / unverified and use_scenario_assumptions is False,
+        avoided_loss_crore = None, net_benefit_crore = None,
+        benefit_status = "NOT_CALCULABLE", reason = "RISK_REDUCTION_NOT_MODELLED".
+      - When use_scenario_assumptions is True (and pcar_mean_crore is not None),
+        40% / 70% reductions are calculated and explicitly tagged as
+        "SCENARIO_ASSUMPTION" (illustrative what-if only, never verified benefit).
+      - Event verification & recommendation gating:
+        * UNVERIFIED / REJECTED -> Monitor & Verify Sources (Human Review Required)
+        * POTENTIAL -> Preparedness & Supplier Assessment (no irreversible replacement)
+        * CONFIRMED -> Operational action only if verified exposure & dependency justify it;
+          never auto-recommend supplier replacement solely from HIGH deterministic score.
     """
-    costs = {
-        "Monitor & Maintain": {
+    default_options = [
+        {
+            "action": "Monitor & Maintain",
             "impl_cost_crore": 0.0,
             "risk_reduction": 0.0,
-            "lead_time_weeks": 0
+            "risk_reduction_status": "BASELINE_NO_ACTION",
+            "assumption_source": "Baseline control (no intervention)",
+            "time_horizon_weeks": 0,
+            "lead_time_weeks": 0,
+            "confidence": "HIGH",
         },
-        "Buffer Inventory": {
+        {
+            "action": "Buffer Inventory",
             "impl_cost_crore": 15.0,
-            "risk_reduction": 0.40,
-            "lead_time_weeks": 4
+            "risk_reduction": 0.40 if use_scenario_assumptions else None,
+            "risk_reduction_status": "SCENARIO_ASSUMPTION" if use_scenario_assumptions else "RISK_REDUCTION_NOT_MODELLED",
+            "assumption_source": "Illustrative academic scenario assumption (not empirically calibrated)" if use_scenario_assumptions else "Not modelled — empirical mitigation data unavailable",
+            "time_horizon_weeks": 12,
+            "lead_time_weeks": 4,
+            "confidence": "LOW_ASSUMPTION" if use_scenario_assumptions else "UNAVAILABLE",
         },
-        "Qualify Dual Source": {
+        {
+            "action": "Qualify Dual Source",
             "impl_cost_crore": 45.0,
-            "risk_reduction": 0.70,
-            "lead_time_weeks": 12
-        }
-    }
-    
+            "risk_reduction": 0.70 if use_scenario_assumptions else None,
+            "risk_reduction_status": "SCENARIO_ASSUMPTION" if use_scenario_assumptions else "RISK_REDUCTION_NOT_MODELLED",
+            "assumption_source": "Illustrative academic scenario assumption (not empirically calibrated)" if use_scenario_assumptions else "Not modelled — empirical mitigation data unavailable",
+            "time_horizon_weeks": 26,
+            "lead_time_weeks": 12,
+            "confidence": "LOW_ASSUMPTION" if use_scenario_assumptions else "UNAVAILABLE",
+        },
+    ]
+    opts_input = mitigation_options if mitigation_options is not None else default_options
+
     analysis = []
-    for action, params in costs.items():
-        avoided_loss = pcar_mean_crore * params["risk_reduction"]
-        net_benefit = avoided_loss - params["impl_cost_crore"]
-        analysis.append({
+    calculable_rows = []
+    for params in opts_input:
+        action = params["action"]
+        impl_cost = float(params["impl_cost_crore"])
+        rr = params.get("risk_reduction")
+        rr_status = params.get(
+            "risk_reduction_status",
+            "VERIFIED" if rr is not None and not use_scenario_assumptions else ("SCENARIO_ASSUMPTION" if rr is not None else "RISK_REDUCTION_NOT_MODELLED"),
+        )
+        if action == "Monitor & Maintain" and rr == 0.0:
+            avoided_loss = 0.0 if pcar_mean_crore is not None else None
+            net_benefit = 0.0 if pcar_mean_crore is not None else None
+            benefit_status = "CALCULABLE_BASELINE" if pcar_mean_crore is not None else "NOT_CALCULABLE"
+            reason = None if pcar_mean_crore is not None else "PCAR_UNAVAILABLE"
+        elif pcar_mean_crore is None:
+            avoided_loss = None
+            net_benefit = None
+            benefit_status = "NOT_CALCULABLE"
+            reason = "PCAR_UNAVAILABLE"
+        elif rr is None:
+            avoided_loss = None
+            net_benefit = None
+            benefit_status = "NOT_CALCULABLE"
+            reason = "RISK_REDUCTION_NOT_MODELLED"
+        else:
+            avoided_loss = round(float(pcar_mean_crore) * float(rr), 2)
+            net_benefit = round(avoided_loss - impl_cost, 2)
+            benefit_status = "SCENARIO_ILLUSTRATIVE" if rr_status == "SCENARIO_ASSUMPTION" else "CALCULABLE"
+            reason = None
+
+        row = {
             "action": action,
-            "impl_cost_crore": params["impl_cost_crore"],
-            "avoided_loss_crore": round(avoided_loss, 2),
-            "net_benefit_crore": round(net_benefit, 2),
-            "lead_time_weeks": params["lead_time_weeks"]
-        })
-    
-    # Sort by net benefit descending
-    analysis.sort(key=lambda x: x["net_benefit_crore"], reverse=True)
-    best = analysis[0]
-    
-    # Threshold-only recommendation for comparison
-    threshold_rec = (
-        "Qualify Dual Source" if risk_score >= RISK_THRESHOLD_HIGH
-        else "Buffer Inventory" if risk_score >= RISK_THRESHOLD_MEDIUM
-        else "Monitor & Maintain"
+            "impl_cost_crore": impl_cost,
+            "risk_reduction": rr,
+            "risk_reduction_status": rr_status,
+            "avoided_loss_crore": avoided_loss,
+            "net_benefit_crore": net_benefit,
+            "benefit_status": benefit_status,
+            "reason": reason,
+            "time_horizon_weeks": params.get("time_horizon_weeks", 12),
+            "lead_time_weeks": params.get("lead_time_weeks", 0),
+            "assumption_source": params.get("assumption_source", "Illustrative assumption"),
+            "confidence": params.get("confidence", "LOW_ASSUMPTION"),
+        }
+        analysis.append(row)
+        if net_benefit is not None:
+            calculable_rows.append(row)
+
+    # Dynamic flip boundaries from validated/scenario inputs
+    flip_boundaries = []
+    if calculable_rows and use_scenario_assumptions:
+        mon = next((r for r in analysis if r["action"] == "Monitor & Maintain"), None)
+        buf = next((r for r in analysis if r["action"] == "Buffer Inventory"), None)
+        dual = next((r for r in analysis if r["action"] == "Qualify Dual Source"), None)
+        if buf and buf.get("risk_reduction") and buf["risk_reduction"] > 0:
+            buf_break_even = round(buf["impl_cost_crore"] / buf["risk_reduction"], 2)
+            flip_boundaries.append(
+                f"Buffer Inventory breaks even at scenario Mean PCaR >= {buf_break_even:.2f} Cr (SCENARIO ASSUMPTION)."
+            )
+            if dual and dual.get("risk_reduction") and dual["risk_reduction"] > buf["risk_reduction"]:
+                dual_over_buf = round(
+                    (dual["impl_cost_crore"] - buf["impl_cost_crore"])
+                    / (dual["risk_reduction"] - buf["risk_reduction"]),
+                    2,
+                )
+                flip_boundaries.append(
+                    f"Qualify Dual Source exceeds Buffer at scenario Mean PCaR >= {dual_over_buf:.2f} Cr (SCENARIO ASSUMPTION)."
+                )
+    if not flip_boundaries:
+        flip_boundaries.append("NOT_CALCULABLE — verified PCaR and risk-reduction inputs required.")
+
+    # Sort calculable rows first (descending net_benefit), then non-calculable
+    analysis.sort(
+        key=lambda x: (x["net_benefit_crore"] is not None, x["net_benefit_crore"] if x["net_benefit_crore"] is not None else -1e18),
+        reverse=True,
     )
-    
+    best_calculable = max(calculable_rows, key=lambda x: x["net_benefit_crore"]) if calculable_rows else None
+
+    # Evidence-gated recommendation rules (Phase 3.3 + Condition 2)
+    status_norm = str(event_verification_status or "UNVERIFIED").strip().upper()
+    if status_norm in ("UNVERIFIED", "REJECTED"):
+        directive = "Monitor & Verify Sources (Human Review Required)"
+        threshold_rec = "Monitor & Verify Sources"
+        cost_adjusted_best = best_calculable["action"] if best_calculable else "Monitor & Maintain"
+    elif status_norm == "POTENTIAL":
+        directive = "Preparedness & Supplier Assessment (Contingency Only)"
+        threshold_rec = "Preparedness & Supplier Assessment"
+        cost_adjusted_best = best_calculable["action"] if best_calculable else "Monitor & Maintain"
+    elif status_norm == "CONFIRMED":
+        # Even when CONFIRMED, do not auto-recommend supplier replacement solely from HIGH risk_score
+        if has_verified_exposure and (supplier_dependency_ratio is None or supplier_dependency_ratio >= 0.30):
+            if best_calculable is not None:
+                directive = best_calculable["action"]
+            elif risk_score >= RISK_THRESHOLD_HIGH:
+                directive = "Evaluate Dual Source / Buffer Feasibility (Verified Exposure)"
+            elif risk_score >= RISK_THRESHOLD_MEDIUM:
+                directive = "Buffer Inventory Assessment"
+            else:
+                directive = "Monitor & Maintain"
+        else:
+            directive = "Evaluate Operational Exposure & Buffer Feasibility (Pending Verified OEM Procurement)"
+        threshold_rec = directive
+        cost_adjusted_best = best_calculable["action"] if best_calculable else directive
+    else:
+        directive = "Monitor & Verify Sources (Human Review Required)"
+        threshold_rec = directive
+        cost_adjusted_best = best_calculable["action"] if best_calculable else "Monitor & Maintain"
+
+    calculable_interventions = [
+        r for r in calculable_rows if r.get("benefit_status") in ("CALCULABLE", "SCENARIO_ILLUSTRATIVE")
+    ]
     return {
-        "recommendation": best["action"],
-        "cost_adjusted_best": best["action"],
+        "recommendation": directive,
+        "cost_adjusted_best": cost_adjusted_best,
         "threshold_only_rec": threshold_rec,
-        "agreement": best["action"] == threshold_rec,
+        "agreement": cost_adjusted_best == threshold_rec,
+        "event_verification_status": status_norm,
+        "mitigation_benefit_status": (
+            "SCENARIO_ILLUSTRATIVE" if (calculable_interventions and use_scenario_assumptions and pcar_mean_crore is not None)
+            else ("CALCULABLE" if (calculable_interventions and pcar_mean_crore is not None) else "NOT_CALCULABLE")
+        ),
+        "flip_boundaries": flip_boundaries,
         "options_ranked": analysis,
-        "note": "Implementation costs are assumed illustrative estimates."
+        "note": (
+            "Illustrative scenario assumptions only; not empirical OEM savings."
+            if use_scenario_assumptions and pcar_mean_crore is not None
+            else "Avoided loss and net benefit are NOT_CALCULABLE without verified PCaR and risk-reduction inputs."
+        ),
     }
 
 

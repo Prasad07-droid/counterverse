@@ -1,0 +1,22 @@
+{
+  "source_file": "tradestat_commodity_hs8542_2021_2023.xlsx",
+  "sheet_name": "Sheet1",
+  "hs_code": "8542",
+  "hs_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+  "records": [
+    {
+      "year": "2021 - 2022",
+      "value_cr": 101738.7,
+      "share_pct": 2.2249,
+      "india_total_cr": 4572774.59,
+      "growth_pct": null
+    },
+    {
+      "year": "2022 - 2023",
+      "value_cr": 129702.16,
+      "share_pct": 2.2558,
+      "india_total_cr": 5749801.27,
+      "growth_pct": 27.49
+    }
+  ]
+}

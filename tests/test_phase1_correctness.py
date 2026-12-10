@@ -172,7 +172,7 @@ def test_generate_report_no_raw_samples_leak():
         "severity": 3,
         "duration_days": 45,
     }
-    pcar_metrics = calculate_pcar(mc, company_name="Maruti Suzuki", random_seed=42)
+    pcar_metrics = calculate_pcar(mc, company_name="Maruti Suzuki", random_seed=42, calculation_mode="SCENARIO")
 
     full_result = {
         "headline": signal["headline"],

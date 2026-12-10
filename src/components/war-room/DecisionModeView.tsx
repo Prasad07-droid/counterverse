@@ -18,7 +18,9 @@ import {
   Sparkles
 } from 'lucide-react';
 import { OEMProfile, DecisionQueueEvent, DecisionAuditItem } from '../../types';
+import { MACRO_BASELINE_CRORE, OEM_PROFILES } from '../../data/mockData';
 import { formatCurrencyValue } from '../../utils/formatters';
+import { computePcarChain, SPOT_PREMIUM_MEAN } from '../../utils/pcarMath';
 import { getDecisionEvents, postDecisionAction } from '../../api/client';
 
 interface DecisionModeViewProps {
@@ -28,7 +30,7 @@ interface DecisionModeViewProps {
   activeAnalysis: any;
   p95DropPct: number;
   meanDropPct: number;
-  currentP95PCaR: number;
+  currentP95PCaR: number | null;
   onSelectEvent?: (headline: string, vector: string) => void;
 }
 
@@ -290,15 +292,47 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                     {evt.headline}
                   </p>
 
-                  <div className="mt-2.5 pt-2 border-t border-[#1a1a1a] flex items-center justify-between text-[11px] text-[#a5a5a5]">
-                    <div>
-                      <span>OEM: </span>
-                      <strong className="text-[#f7f7f7]">{evt.oem}</strong>
+                  <div className="mt-2.5 pt-2 border-t border-[#1a1a1a] space-y-1 text-[11px] text-[#a5a5a5]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span>OEM: </span>
+                        <strong className="text-[#f7f7f7]">{evt.oem}</strong>
+                      </div>
+                      <div className="text-right">
+                        <span>P95 Exposure (event-scenario basis): </span>
+                        <strong className="text-[#00c8ff] font-mono">{evt.p95_exposure_range}</strong>
+                      </div>
                     </div>
-                    <div>
-                      <span>P95 Exposure: </span>
-                      <strong className="text-[#00c8ff] font-mono">{evt.p95_exposure_range}</strong>
-                    </div>
+                    {(() => {
+                      const evtOem =
+                        Object.values(OEM_PROFILES).find((o) => o.name === evt.oem) || selectedOEM;
+                      const evtPcar = evtOem.allocatedBaselineCr != null
+                        ? formatCurrencyValue(
+                            Math.round(
+                              computePcarChain({
+                                macroBaseline: MACRO_BASELINE_CRORE,
+                                share: evtOem.marketShare,
+                                dependency: evtOem.dependencyRatio,
+                                meanDrop: meanDropPct / 100,
+                                p95Drop: p95DropPct / 100,
+                                premium: SPOT_PREMIUM_MEAN,
+                              }).pcar95
+                            ),
+                            'INR'
+                          )
+                        : 'UNAVAILABLE — procurement/BOM evidence required';
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#94a3b8]">
+                          <span>
+                            Portfolio 95% PCaR:{' '}
+                            <strong className="font-mono text-[#f5a623]">
+                              {evtPcar}
+                            </strong>
+                          </span>
+                          <span>Queue = event-scenario exposure; OEM-specific PCaR requires BOM/procurement evidence.</span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );
@@ -374,7 +408,7 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                       <tr className="border-b border-[#00df8f]/20 text-[#64748b] uppercase text-[9.5px] tracking-wider">
                         <th className="py-1.5 px-2">Mitigation Action</th>
                         <th className="py-1.5 px-2 text-right">Implementation Cost</th>
-                        <th className="py-1.5 px-2 text-right">Risk Mitigation</th>
+                        <th className="py-1.5 px-2 text-right">Avoided loss (scenario basis, per event)</th>
                         <th className="py-1.5 px-2 text-right">Net Benefit</th>
                         <th className="py-1.5 px-2 text-right">Payback</th>
                       </tr>
@@ -393,12 +427,32 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                         <td className="py-2 px-2 text-right font-bold text-[#00df8f]">
                           +₹{activeEvent.net_benefit_crore.toFixed(1)} Cr
                         </td>
-                        <td className="py-2 px-2 text-right text-[#a5a5a5]">
-                          &lt; 3 Months
+                        <td className="py-2 px-2 text-right text-[#a5a5a5] font-sans text-[11px]">
+                          Payback basis: avoided loss per event / implementation cost
                         </td>
                       </tr>
                     </tbody>
                   </table>
+                </div>
+                <div className="pt-2 border-t border-[#00df8f]/15 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-[#a5a5a5]">
+                  <span>
+                    Coverage:{' '}
+                    {currentP95PCaR != null && currentP95PCaR > 0 ? (
+                      <>
+                        <strong className="font-mono text-[#00df8f]">
+                          {(((activeEvent.net_benefit_crore + activeEvent.cost_crore) / currentP95PCaR) * 100).toFixed(2)}%
+                        </strong>{' '}
+                        of current 95% PCaR (₹{currentP95PCaR.toLocaleString('en-IN')} Cr)
+                      </>
+                    ) : (
+                      <strong className="font-mono text-[#f5a623]">
+                        UNAVAILABLE (OEM procurement/BOM evidence required)
+                      </strong>
+                    )}
+                  </span>
+                  <span className="text-[10px] text-[#94a3b8]">
+                    Inventory carrying, qualification and testing costs not modelled.
+                  </span>
                 </div>
               </div>
 

@@ -5,6 +5,7 @@ import { Shell } from './components/layout/Shell';
 import { ExecutiveWarRoom } from './components/war-room/ExecutiveWarRoom';
 import { FinancialExposureView } from './components/pcar/FinancialExposureView';
 import { GovernanceView } from './components/governance/GovernanceView';
+import { TradeStatView } from './components/tradestat/TradeStatView';
 
 export const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<NavView>('war-room');
@@ -33,6 +34,7 @@ export const App: React.FC = () => {
       {currentView === 'war-room' && (
         <ExecutiveWarRoom
           selectedOEM={selectedOEM}
+          simulationSeed={simulationSeed}
           onAnalysisComplete={setLatestAnalysisResult}
           latestAnalysisResult={latestAnalysisResult}
           onOperationalSimComplete={setLatestOperationalResult}
@@ -45,6 +47,7 @@ export const App: React.FC = () => {
           selectedOEM={selectedOEM}
           onSelectOEM={setSelectedOEMKey}
           simulationSeed={simulationSeed}
+          latestAnalysisResult={latestAnalysisResult}
         />
       )}
       {currentView === 'governance' && (
@@ -53,6 +56,7 @@ export const App: React.FC = () => {
           latestOperationalResult={latestOperationalResult}
         />
       )}
+      {currentView === 'tradestat' && <TradeStatView />}
     </Shell>
   );
 };

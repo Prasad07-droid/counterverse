@@ -2,7 +2,7 @@ import streamlit as st
 
 # ── Page config: wide layout, no sidebar ──
 st.set_page_config(
-    page_title="Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing — Supply Chain Intelligence",
+    page_title="Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -36,6 +36,14 @@ st.markdown(
         .stApp {
             margin: 0;
             padding: 0;
+            height: 100vh;
+            overflow: hidden;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
         }
         /* Hide sidebar collapse button */
         [data-testid="collapsedControl"] { display: none !important; }
@@ -54,9 +62,8 @@ st.markdown(
         src="{VITE_URL}"
         style="
             position: fixed;
-            top: 0;
-            left: 0;
-            width: 100vw;
+            inset: 0;
+            width: 100%;
             height: 100vh;
             border: none;
             margin: 0;

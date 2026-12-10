@@ -58,3 +58,14 @@ The following items from [`HUMAN_TODO.md`](file:///c:/Users/Dattaprasad/Videos/s
 1. **Human-in-the-Loop Policy:** Under no circumstances should the system auto-execute purchase orders or switch supply contracts autonomously. All actions require officer sign-off via Decision Mode.
 2. **Environment Isolation:** Deploy with `ENVIRONMENT=production` and strong secrets (`COUNTERVERSE_JWT_SECRET` and custom admin passwords).
 3. **Data Provenance Transparency:** Keep the `OFFLINE DEMO DATA` and `Local illustrative estimate` badges visible whenever unconfigured feeds or local heuristic baselines are active.
+
+---
+
+## 5. Evaluator Enhancement Status
+
+| Enhancement | Status | Implementation |
+|---|---|---|
+| Core Modules A–F, Custom BOM, JWT/RBAC, PDF Report | **ALREADY IMPLEMENTED** | Preserved intact (`31f67108669b9208`, `10,000` MC draws, `seed=42`) |
+| Disruption Duration Impact Analysis (`7/14/30/60/90` days) | **NEWLY IMPLEMENTED** | `analyze_duration_impact()` in `src/module_f_ops_sim.py`, `POST /api/v1/duration-impact`, `FinancialExposureView.tsx` |
+| Temporal Context & News Freshness (`0–7`d Fresh, `8–30`d Aging, `>30`d Historical) | **NEWLY IMPLEMENTED** | `classify_news_freshness()` in `src/news_verification.py`, `FinancialExposureView.tsx`, `src/module_i_report.py` |
+| Data Limitations (10 points) & Future Roadmap | **NEWLY IMPLEMENTED** / **PROPOSED / FUTURE WORK** | `GovernanceView.tsx` (explicitly separates current limitations from proposed future work) |

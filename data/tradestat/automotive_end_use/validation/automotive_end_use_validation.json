@@ -1,0 +1,108 @@
+{
+  "overall_status": "PASS_WITH_WARNINGS",
+  "validated_at_utc": "2026-12-09T18:46:56.377278+00:00",
+  "total_checks": 15,
+  "passed_checks": 15,
+  "failed_checks": 0,
+  "warning_count": 4,
+  "checks": [
+    {
+      "check_id": "VAL-01",
+      "name": "Duplicate source records",
+      "status": "PASS",
+      "detail": "42 records, 42 unique"
+    },
+    {
+      "check_id": "VAL-02",
+      "name": "Financial years coverage",
+      "status": "PASS",
+      "detail": "Present FYs: ['2021-22', '2022-23', '2023-24', '2024-25', '2025-26']"
+    },
+    {
+      "check_id": "VAL-03",
+      "name": "HS codes coverage",
+      "status": "PASS",
+      "detail": "Present HS codes: ['8112', '8541', '8542']"
+    },
+    {
+      "check_id": "VAL-04",
+      "name": "Valid normalized units",
+      "status": "PASS",
+      "detail": "All units valid"
+    },
+    {
+      "check_id": "VAL-05",
+      "name": "No negative import values",
+      "status": "PASS",
+      "detail": "0 negative import values"
+    },
+    {
+      "check_id": "VAL-06",
+      "name": "Percentages within 0-100",
+      "status": "PASS",
+      "detail": "All percentages within [0, 100]"
+    },
+    {
+      "check_id": "VAL-07",
+      "name": "Source references present",
+      "status": "PASS",
+      "detail": "Every feed record cites source_ids"
+    },
+    {
+      "check_id": "VAL-08",
+      "name": "Page/sheet references present",
+      "status": "PASS",
+      "detail": "Every evidence register item has page_number_or_sheet"
+    },
+    {
+      "check_id": "VAL-09",
+      "name": "Consistent SUT industry classification",
+      "status": "PASS",
+      "detail": "SUT industries: ['Manufacture of Transport']"
+    },
+    {
+      "check_id": "VAL-10",
+      "name": "Transparent HS-to-SUT proxy mapping",
+      "status": "PASS",
+      "detail": "No HS code falsely claimed as 1:1 official SUT product"
+    },
+    {
+      "check_id": "VAL-11",
+      "name": "Unavailable values not encoded as zero",
+      "status": "PASS",
+      "detail": "All unavailable allocations are null/empty, never 0"
+    },
+    {
+      "check_id": "VAL-12",
+      "name": "Private research not classified as OFFICIAL",
+      "status": "PASS",
+      "detail": "EY and ICRA benchmarks are SOURCE_BASED_ESTIMATE, not OFFICIAL"
+    },
+    {
+      "check_id": "VAL-13",
+      "name": "No duplicate SIAM backtest records",
+      "status": "PASS",
+      "detail": "SIAM 2021 backtest preserved without duplicate metrics"
+    },
+    {
+      "check_id": "VAL-14",
+      "name": "Consistent financial-year format (YYYY-YY)",
+      "status": "PASS",
+      "detail": "All FY labels match Indian FY YYYY-YY format"
+    },
+    {
+      "check_id": "VAL-15",
+      "name": "TRADESTAT baseline reconciliation",
+      "status": "PASS",
+      "detail": "Reconciled 15 feed rows against 14 annual + 15 country TRADESTAT rows"
+    }
+  ],
+  "warnings": [
+    "DATA-GAP-01: CHINA_ORIGIN_AUTOMOTIVE_ALLOCATION_UNAVAILABLE \u2014 Official customs/SUT data does not report China-origin automotive share of HS 8542/8541.",
+    "DATA-GAP-02: GALLIUM_GERMANIUM_SPECIFIC_VALUE_UNAVAILABLE \u2014 HS 8112 is a broad metal heading; Gallium/Germanium cannot be isolated.",
+    "DATA-GAP-03: MoSPI SUT 2022-23 & 2023-24 aggregates Motor Vehicles, Two-Wheelers, Rail, Ships, and Aircraft into 'Manufacture of Transport', and does not isolate HS 8542/8541.",
+    "DATA-GAP-04: TRADESTAT annual_imports.csv omits HS 8541 for 2025-26; India total (54,543.0 INR Cr) is sourced from annual_country_imports.csv."
+  ],
+  "failures": [],
+  "feed_json_record_count": 15
+}

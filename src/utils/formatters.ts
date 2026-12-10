@@ -1,10 +1,14 @@
 import { Currency, CurrencyConfig, OEMProfile } from '../types';
-import { CURRENCY_CONFIGS } from '../data/mockData';
+import { CURRENCY_CONFIGS, MACRO_BASELINE_CRORE } from '../data/mockData';
+import { computePcarChain, roundPercentagesToHundred, SPOT_PREMIUM_MEAN } from './pcarMath';
 
 /**
  * Format Indian Rupee in Crores (1 Crore = 10,000,000)
  */
-export function formatCurrencyValue(croresValue: number, currency: Currency = 'INR'): string {
+export function formatCurrencyValue(croresValue: number | null | undefined, currency: Currency = 'INR'): string {
+  if (croresValue === null || croresValue === undefined || Number.isNaN(croresValue)) {
+    return 'UNAVAILABLE';
+  }
   const config = CURRENCY_CONFIGS[currency] || CURRENCY_CONFIGS.INR;
   const converted = croresValue * config.rateFromINR;
 
@@ -66,7 +70,7 @@ export interface MonteCarloResult {
   meanDropPct: number;
   p95DropPct: number;
   p99DropPct: number;
-  distributionBars: { binLabel: string; count: number; percentage: number; isP95: boolean; isP99: boolean }[];
+  distributionBars: { binLabel: string; count: number; percentage: number; displayPercentage: number; isP95: boolean; isP99: boolean }[];
   pcarCrores: number;
   meanLossCrores: number;
 }
@@ -114,6 +118,9 @@ export function simulateMonteCarlo(
     bins[idx]++;
   });
 
+  const rawPercentages = bins.map((count) => (count / samples.length) * 100);
+  const displayPercentages = roundPercentagesToHundred(rawPercentages);
+
   const distributionBars = bins.map((count, i) => {
     const rangeStart = (i * binWidth).toFixed(0);
     const rangeEnd = ((i + 1) * binWidth).toFixed(0);
@@ -121,23 +128,33 @@ export function simulateMonteCarlo(
     return {
       binLabel: `${rangeStart}-${rangeEnd}%`,
       count,
-      percentage: (count / samples.length) * 100,
+      percentage: rawPercentages[i],
+      displayPercentage: displayPercentages[i],
       isP95: binCenter >= p95 - binWidth / 2 && binCenter <= p95 + binWidth / 2,
       isP99: binCenter >= p99 - binWidth / 2 && binCenter <= p99 + binWidth / 2,
     };
   });
 
-  // Calculate PCaR in Crores:
-  // Allocated Baseline * (Drop% / 100) * Spot Premium multiplier (2.05x)
-  const spotMultiplier = 2.05;
-  const pcarCrores = Math.round(oem.allocatedBaselineCr * (p95 / 100) * spotMultiplier);
-  const meanLossCrores = Math.round(oem.allocatedBaselineCr * (mean / 100) * 1.25);
+  const meanDropPct = Number(mean.toFixed(1));
+  const p95DropPct = Number(p95.toFixed(1));
+  const p99DropPct = Number(p99.toFixed(1));
+
+  const chain = computePcarChain({
+    macroBaseline: MACRO_BASELINE_CRORE,
+    share: oem.marketShare,
+    dependency: dependencyPct / 100,
+    meanDrop: meanDropPct / 100,
+    p95Drop: p95DropPct / 100,
+    premium: SPOT_PREMIUM_MEAN,
+  });
+  const pcarCrores = Math.round(chain.pcar95);
+  const meanLossCrores = Math.round(chain.expectedCost);
 
   return {
     samples,
-    meanDropPct: Number(mean.toFixed(1)),
-    p95DropPct: Number(p95.toFixed(1)),
-    p99DropPct: Number(p99.toFixed(1)),
+    meanDropPct,
+    p95DropPct,
+    p99DropPct,
     distributionBars,
     pcarCrores,
     meanLossCrores,

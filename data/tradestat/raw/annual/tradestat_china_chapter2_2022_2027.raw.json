@@ -1,0 +1,31 @@
+{
+  "source_file": "tradestat_china_chapter2_2022_2027.xlsx",
+  "sheet_name": "Data",
+  "note": "2-digit HS Chapter China imports (INR & USD) for FY 2022-23 to 2026-27 (partial). Does not isolate 4-digit HS 8542, 8541, or 8112.",
+  "selected_chapters": [
+    {
+      "hs_chapter": "81",
+      "desc": "OTHER BASE METALS; CERMETS; ARTICLES THEREOF.",
+      "2022-23_inr": 118858736,
+      "2023-24_inr": 415969738,
+      "2024-25_inr": 666378308,
+      "2025-26_inr": 1102036590
+    },
+    {
+      "hs_chapter": "85",
+      "desc": "ELECTRICAL MACHINERY AND EQUIPMENT AND PARTS THEREOF",
+      "2022-23_inr": 54798316486,
+      "2023-24_inr": 57037389827,
+      "2024-25_inr": 71286708323,
+      "2025-26_inr": 282166730685
+    },
+    {
+      "hs_chapter": "87",
+      "desc": "VEHICLES OTHER THAN RAILWAY OR TRAMWAY ROLLING STOCK",
+      "2022-23_inr": 11425312468,
+      "2023-24_inr": 9502370709,
+      "2024-25_inr": 12423006623,
+      "2025-26_inr": 15400223048
+    }
+  ]
+}

@@ -1,0 +1,327 @@
+{
+  "generated_at_utc": "2026-12-09T16:18:00Z",
+  "workbook_count": 14,
+  "missing_categories": [
+    "monthly (no monthly workbooks uploaded)",
+    "monthly_country (no monthly country-wise workbooks uploaded)",
+    "port_state (no port/state-wise workbooks uploaded)"
+  ],
+  "workbooks": [
+    {
+      "original_filename": "tradestat_eidb_china_hs8542_2021_2026.xlsx",
+      "sheet_names": [
+        "eidb-commoditiyx-countrieswise-import"
+      ],
+      "detected_hs_code": "8542",
+      "commodity_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+      "data_frequency": "annual",
+      "country_scope": "China (CHINA P RP) + India commodity total",
+      "financial_year_coverage": [
+        "2021-22",
+        "2022-23",
+        "2023-24",
+        "2024-25",
+        "2025-26"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 5,
+      "import_value_column": "Values in INR Crore",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_eidb_china_hs8541_2021_2026.xlsx",
+      "sheet_names": [
+        "eidb-commoditiyx-countrieswise-import"
+      ],
+      "detected_hs_code": "8541",
+      "commodity_description": "SEMCOND DVS[SCD]( DIOD,TRNSTR,TRNSDCER); P SENST [SCD],P VOLT IF WITH MDL/ OF PNEL, LED,IF WITH LED;MTD PIEZO-ELEC CRYTL",
+      "data_frequency": "annual",
+      "country_scope": "China (CHINA P RP) + India commodity total",
+      "financial_year_coverage": [
+        "2021-22",
+        "2022-23",
+        "2023-24",
+        "2024-25",
+        "2025-26"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 5,
+      "import_value_column": "Values in INR Crore",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_eidb_china_hs8112_2021_2026.xlsx",
+      "sheet_names": [
+        "eidb-commoditiyx-countrieswise-import"
+      ],
+      "detected_hs_code": "8112",
+      "commodity_description": "Be, Cr, Hf, Re, TI, Cd, Ge, V, Ga, In AND Nb (Nb)ARTICLES OF THESE METALS, INCLUDING WASTE AND SCRAP",
+      "data_frequency": "annual",
+      "country_scope": "China (CHINA P RP) + India commodity total",
+      "financial_year_coverage": [
+        "2021-22",
+        "2022-23",
+        "2023-24",
+        "2024-25",
+        "2025-26"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 5,
+      "import_value_column": "Values in INR Crore",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": [
+        "HS 8112 broad metal category; Gallium/Germanium not isolated."
+      ]
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8112_2021_2023.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8112",
+      "commodity_description": "Be, Cr, Hf, Re, TI, Cd, Ge, V, Ga, In AND Nb (Nb)ARTICLES OF THESE ...",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2021-22",
+        "2022-23"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": [
+        "HS 8112 broad metal category; Gallium/Germanium not isolated."
+      ]
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8112_2023_2025.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8112",
+      "commodity_description": "Be, Cr, Hf, Re, TI, Cd, Ge, V, Ga, In AND Nb (Nb)ARTICLES OF THESE ...",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2023-24",
+        "2024-25"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": [
+        "HS 8112 broad metal category; Gallium/Germanium not isolated."
+      ]
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8112_2024_2026.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8112",
+      "commodity_description": "Be, Cr, Hf, Re, TI, Cd, Ge, V, Ga, In AND Nb (Nb)ARTICLES OF THESE ...",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2024-25",
+        "2025-26"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": [
+        "HS 8112 broad metal category; Gallium/Germanium not isolated."
+      ]
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8541_2021_2023.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8541",
+      "commodity_description": "SEMCOND DVS[SCD]( DIOD,TRNSTR,TRNSDCER); P SENST [SCD],P VOLT IF WI...",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2021-22",
+        "2022-23"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8541_2022_2024.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8541",
+      "commodity_description": "SEMCOND DVS[SCD]( DIOD,TRNSTR,TRNSDCER); P SENST [SCD],P VOLT IF WI...",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2022-23",
+        "2023-24"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8541_2023_2025.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8541",
+      "commodity_description": "SEMCOND DVS[SCD]( DIOD,TRNSTR,TRNSDCER); P SENST [SCD],P VOLT IF WI...",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2023-24",
+        "2024-25"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8542_2021_2023.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8542",
+      "commodity_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2021-22",
+        "2022-23"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8542_2022_2024.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8542",
+      "commodity_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2022-23",
+        "2023-24"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8542_2023_2025.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8542",
+      "commodity_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2023-24",
+        "2024-25"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_commodity_hs8542_2024_2026.xlsx",
+      "sheet_names": [
+        "Sheet1"
+      ],
+      "detected_hs_code": "8542",
+      "commodity_description": "ELCTRNC INTEGRTD CIRCUITS AND MICRO-ASSMBLS",
+      "data_frequency": "annual",
+      "country_scope": "India-wide commodity total",
+      "financial_year_coverage": [
+        "2024-25",
+        "2025-26"
+      ],
+      "original_currency": "INR",
+      "original_unit": "Crore",
+      "row_count": 2,
+      "import_value_column": "FY Value (INR Crore)",
+      "data_status": "official_tradestat_eidb",
+      "processing_status": "processed",
+      "warnings": []
+    },
+    {
+      "original_filename": "tradestat_china_chapter2_2022_2027.xlsx",
+      "sheet_names": [
+        "Data"
+      ],
+      "detected_hs_code": "2-digit Chapters (02-99)",
+      "commodity_description": "Chapter-level China imports (INR & USD)",
+      "data_frequency": "annual",
+      "country_scope": "China (CHINA P RP)",
+      "financial_year_coverage": [
+        "2022-23",
+        "2023-24",
+        "2024-25",
+        "2025-26",
+        "2026-27 (partial)"
+      ],
+      "original_currency": "INR / USD",
+      "original_unit": "Raw Units",
+      "row_count": 96,
+      "import_value_column": "YYYY-YY_INR / YYYY-YY_USD",
+      "data_status": "context_only_2digit",
+      "processing_status": "context_only_excluded_from_4digit",
+      "warnings": [
+        "2-digit HS Chapter granularity only; excluded from 4-digit HS 8542/8541/8112 totals."
+      ]
+    }
+  ]
+}

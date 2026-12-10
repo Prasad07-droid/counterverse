@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing FastAPI REST Backend
-=================================
-Provides headless access to the full Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing pipeline for
+Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions — FastAPI REST Backend
+========================================================================================================
+Provides headless access to the Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions pipeline for
 enterprise integration, CI/CD, and automated supply chain monitoring.
 
 Endpoints:
@@ -103,6 +103,25 @@ from src.module_c_causal import (
     classify_risk_band,
 )
 from src.module_i_report import generate_report
+from src.tradestat_service import (
+    TARGET_HS_CODES,
+    compute_tradestat_analytics,
+    get_hs_breakdown,
+    load_annual_country_imports,
+    load_annual_imports,
+    load_monthly_imports,
+    load_reconciliation_report,
+    load_tradestat_inventory,
+    load_validation_summary,
+)
+from src.automotive_end_use_service import (
+    export_automotive_end_use_dataset,
+    get_automotive_end_use_annual,
+    get_automotive_end_use_benchmarks,
+    get_automotive_end_use_sources,
+    get_automotive_end_use_summary,
+    get_automotive_end_use_validation,
+)
 from src.module_d_mc import run_monte_carlo
 from src.module_e_pcar import (
     calculate_pcar,
@@ -115,7 +134,9 @@ from src.module_e_pcar import (
     PCAR_ASSUMPTIONS,
 )
 from src.module_f_ops_sim import (
+    DurationImpactRequest,
     OperationalSimulationRequest,
+    analyze_duration_impact,
     simulate_operations,
 )
 from src.data_sources import (
@@ -198,10 +219,16 @@ class HeadlineResponse(BaseModel):
     risk_label: str
     risk_state: str = "confirmed_observed_disruption"
     risk_state_label: str = "Confirmed Observed Disruption"
+    event_verification_status: str = "UNVERIFIED"
+    evidence_confidence: str = "LOW"
+    evidence_confidence_reason: str = ""
+    data_completeness: str = "PARTIAL_MACRO_ONLY"
+    assumption_dependency: str = "HIGH_TIER_LOOKUP_AND_HEURISTIC_DR"
     confirmed_alert_eligible: bool = True
     confirmed_disruption_count_eligible: bool = True
     requires_human_confirmation: bool = False
     csco_directive: str
+    mitigation_analysis: Optional[Dict[str, Any]] = None
     pcar_metrics: Dict[str, Any]
     pcar_attribution: Optional[Dict[str, Any]] = None
     pipeline_time_ms: float
@@ -272,18 +299,30 @@ class PcarRequest(BaseModel):
         default=None,
         description="Optional BOM component list for token binding verification"
     )
+    calculation_mode: Optional[str] = Field(
+        default=None,
+        description="Optional PCaR calculation mode: UNAVAILABLE (default for unverified top-down HS8542) | SCENARIO | CUSTOM_BOM"
+    )
 
 class PcarResponse(BaseModel):
     """Response for /calculate-pcar."""
     company_name: str
-    effective_base_crore: float
-    mean_loss_crore: float
-    pcar_95_crore: float
-    pcar_99_crore: float
-    worst_case_loss_crore: float
-    extra_procurement_cost_mean_crore: float
-    extra_procurement_cost_p95_crore: float
-    extra_procurement_cost_p99_crore: float
+    pcar_mode: str = "UNAVAILABLE"
+    evidence_status: str = "UNAVAILABLE"
+    allocation_status: str = "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+    automotive_end_use_status: str = "AUTOMOTIVE_END_USE_SHARE_UNAVAILABLE"
+    national_import_label: str = "INDIA_WIDE_IMPORT_EXPOSURE"
+    industry_baseline_crore: Optional[float] = None
+    scenario_label: Optional[str] = None
+    allocation_unavailable_reason: Optional[str] = None
+    effective_base_crore: Optional[float] = None
+    mean_loss_crore: Optional[float] = None
+    pcar_95_crore: Optional[float] = None
+    pcar_99_crore: Optional[float] = None
+    worst_case_loss_crore: Optional[float] = None
+    extra_procurement_cost_mean_crore: Optional[float] = None
+    extra_procurement_cost_p95_crore: Optional[float] = None
+    extra_procurement_cost_p99_crore: Optional[float] = None
     lost_output_value_mean_crore: Optional[float] = None
     lost_output_value_p95_crore: Optional[float] = None
     lost_output_value_p99_crore: Optional[float] = None
@@ -318,6 +357,10 @@ class CustomBOMRequest(BaseModel):
 class CustomBOMResponse(BaseModel):
     """Response for /calculate-custom-bom."""
     company_name: str
+    pcar_mode: str = "CUSTOM_BOM"
+    evidence_status: str = "SOURCE_BASED_ESTIMATE"
+    allocation_status: str = "CUSTOM_BOM_VERIFIED_INPUTS"
+    input_source: str = "user_supplied_bom"
     effective_base_crore: float
     component_count: int
     mean_loss_crore: float
@@ -398,11 +441,11 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(
-    title="Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing API",
+    title="Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions API",
     description=(
-        "Causal AI supply chain disruption simulator for Indian automotive semiconductors. "
-        "Headline → GraphRAG → Risk Score → Monte Carlo → Procurement Cost at Risk (PCaR). "
-        "Enterprise-grade: OAuth2/JWT auth, Prometheus metrics, rate-limiting."
+        "Causal AI supply chain disruption risk assessment & Procurement Cost at Risk (PCaR) engine "
+        "for Indian automotive semiconductors (risk scoring, GraphRAG grounding, conditional Monte Carlo "
+        "scenario simulation, and mitigation evaluation). Not a future disruption forecasting system."
     ),
     version="2.0.0",
     docs_url="/docs",
@@ -564,13 +607,19 @@ async def analyze_headline(req: HeadlineRequest):
     )
     pcar_attribution = compute_pcar_attribution(pcar_metrics, baseline_pcar, risk_state=risk_state)
 
-    # 6. CSCO directive
-    mean_crore = float(pcar_metrics.get("mean_loss_crore", pcar_metrics.get("pcar_mean_crore", 0.0)))
+    # 6. CSCO directive & evidence quality (never coerce UNAVAILABLE PCaR None -> 0.0)
+    ev_quality = _compute_evidence_quality(trust_info, prov_entry, grounding, pcar_metrics)
+    mean_crore = pcar_metrics.get("mean_loss_crore")
+    has_verified_exposure = pcar_metrics.get("pcar_mode") == "CUSTOM_BOM"
+    use_scenario_assumptions = pcar_metrics.get("pcar_mode") in ("SCENARIO", "CUSTOM_BOM")
     directive_result = compute_cost_adjusted_recommendation(
         risk_score=risk_score,
-        pcar_mean_crore=mean_crore
+        pcar_mean_crore=float(mean_crore) if mean_crore is not None else None,
+        event_verification_status=ev_quality["event_verification_status"],
+        has_verified_exposure=has_verified_exposure,
+        use_scenario_assumptions=use_scenario_assumptions,
     )
-    csco_directive = directive_result.get("recommendation", directive_result.get("cost_adjusted_best", "Monitor & Maintain"))
+    csco_directive = directive_result.get("recommendation", "Monitor & Verify Sources (Human Review Required)")
 
     elapsed_ms = (time.perf_counter() - t0) * 1000
 
@@ -580,7 +629,7 @@ async def analyze_headline(req: HeadlineRequest):
         risk_score,
         risk_label,
         req.company,
-        mean_crore,
+        float(mean_crore) if mean_crore is not None else 0.0,
         confirmed_alert_eligible=confirmed_alert_eligible,
     )
 
@@ -593,10 +642,16 @@ async def analyze_headline(req: HeadlineRequest):
         risk_label=risk_label,
         risk_state=risk_state,
         risk_state_label=risk_state_label,
+        event_verification_status=ev_quality["event_verification_status"],
+        evidence_confidence=ev_quality["evidence_confidence"],
+        evidence_confidence_reason=ev_quality["evidence_confidence_reason"],
+        data_completeness=ev_quality["data_completeness"],
+        assumption_dependency=ev_quality["assumption_dependency"],
         confirmed_alert_eligible=confirmed_alert_eligible,
         confirmed_disruption_count_eligible=confirmed_disruption_count_eligible,
         requires_human_confirmation=requires_human_confirmation,
         csco_directive=csco_directive,
+        mitigation_analysis=directive_result,
         pcar_metrics=pcar_metrics,
         pcar_attribution=pcar_attribution,
         pipeline_time_ms=round(elapsed_ms, 1),
@@ -725,11 +780,18 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
     probabilities = simulate_causal_impact(sig)
     mc_result = run_monte_carlo(probabilities, n_samples=mc_samples, random_seed=seed)
 
-    pcar_macro = calculate_pcar(mc_result, company_name="Entire Indian Automotive Industry", random_seed=seed)
+    calc_mode = signal_payload.get("calculation_mode")
+    pcar_macro = calculate_pcar(
+        mc_result,
+        company_name="Entire Indian Automotive Industry",
+        random_seed=seed,
+        calculation_mode=calc_mode,
+    )
     baseline_pcar = _compute_baseline_pcar(
         company_name="Entire Indian Automotive Industry",
         n_samples=mc_samples,
         random_seed=seed,
+        calculation_mode=calc_mode,
     )
 
     prov_id = signal_payload.get("trusted_provenance_id") or sig.get("trusted_provenance_id")
@@ -776,9 +838,14 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
             provenance_source_type=str(prov_entry.get("source_type") or "") if prov_entry else "",
         )
 
+    ev_quality = _compute_evidence_quality(trust_info, prov_entry, sig_grounding, pcar_macro)
+    macro_mean = pcar_macro.get("mean_loss_crore")
     directive_result = compute_cost_adjusted_recommendation(
         risk_score=risk_score,
-        pcar_mean_crore=float(pcar_macro.get("mean_loss_crore", 0.0)),
+        pcar_mean_crore=float(macro_mean) if macro_mean is not None else None,
+        event_verification_status=ev_quality["event_verification_status"],
+        has_verified_exposure=(pcar_macro.get("pcar_mode") == "CUSTOM_BOM"),
+        use_scenario_assumptions=(pcar_macro.get("pcar_mode") in ("SCENARIO", "CUSTOM_BOM")),
     )
 
     return {
@@ -786,6 +853,11 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
         "risk_label": risk_label,
         "risk_state": risk_state,
         "risk_state_label": risk_state_label,
+        "event_verification_status": ev_quality["event_verification_status"],
+        "evidence_confidence": ev_quality["evidence_confidence"],
+        "evidence_confidence_reason": ev_quality["evidence_confidence_reason"],
+        "data_completeness": ev_quality["data_completeness"],
+        "assumption_dependency": ev_quality["assumption_dependency"],
         "confirmed_alert_eligible": confirmed_alert_eligible,
         "confirmed_disruption_count_eligible": confirmed_disruption_count_eligible,
         "requires_human_confirmation": requires_human_confirmation,
@@ -793,6 +865,7 @@ async def simulate_endpoint(signal_payload: Dict[str, Any]):
         "signal_provenance": prov_entry["source_type"] if prov_entry else "caller_supplied_text",
         "independently_corroborated": bool(prov_entry.get("independently_corroborated")) if prov_entry else False,
         "validated_signal_id": validated_signal_id,
+        "mitigation_analysis": directive_result,
         "risk_result": _safe_dict(risk_result),
         "factor_breakdown": risk_result.get("breakdown", {}),
         "probabilities": {k: v for k, v in probabilities.items() if not k.startswith("_") and not isinstance(v, dict)},
@@ -901,6 +974,9 @@ async def calculate_pcar_endpoint(req: PcarRequest):
     mc_result = run_monte_carlo(probabilities, n_samples=req.mc_samples, random_seed=req.random_seed)
 
     baseline = req.custom_baseline_crore or SOURCED_HS8542_BASELINE_CRORE
+    effective_calc_mode = req.calculation_mode
+    if effective_calc_mode is None and req.custom_baseline_crore is not None:
+        effective_calc_mode = "SCENARIO"
 
     if req.company in ("Entire Indian Automotive Industry", "Macro (aggregate)"):
         pcar = calculate_pcar(
@@ -909,6 +985,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
             company_name="Entire Indian Automotive Industry",
             baseline_output_value_crore=req.baseline_output_value_crore,
             random_seed=req.random_seed,
+            calculation_mode=effective_calc_mode,
         )
     else:
         macro_pcar = calculate_pcar(
@@ -917,6 +994,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
             company_name="Entire Indian Automotive Industry",
             baseline_output_value_crore=req.baseline_output_value_crore,
             random_seed=req.random_seed,
+            calculation_mode=effective_calc_mode,
         )
         try:
             pcar = calculate_pcar_by_company(req.company, macro_pcar)
@@ -933,6 +1011,7 @@ async def calculate_pcar_endpoint(req: PcarRequest):
         random_seed=req.random_seed,
         baseline_revenue_crore=baseline,
         baseline_output_value_crore=req.baseline_output_value_crore,
+        calculation_mode=effective_calc_mode,
     )
     reg_entry = _VALIDATED_SIGNAL_REGISTRY.get(req.validated_signal_id) if req.validated_signal_id else None
     now_ts = time.time()
@@ -980,16 +1059,27 @@ async def calculate_pcar_endpoint(req: PcarRequest):
         effective_risk_state = "unconfirmed_standalone_scenario"
     pcar_attribution = compute_pcar_attribution(pcar, baseline_pcar, risk_state=effective_risk_state)
 
+    def _round_opt(val: Optional[float]) -> Optional[float]:
+        return round(float(val), 2) if val is not None else None
+
     return PcarResponse(
         company_name=pcar.get("company_name", req.company),
-        effective_base_crore=pcar.get("effective_base_crore", 0.0),
-        mean_loss_crore=round(pcar.get("mean_loss_crore", 0.0), 2),
-        pcar_95_crore=round(pcar.get("pcar_95_crore", 0.0), 2),
-        pcar_99_crore=round(pcar.get("pcar_99_crore", 0.0), 2),
-        worst_case_loss_crore=round(pcar.get("worst_case_loss_crore", 0.0), 2),
-        extra_procurement_cost_mean_crore=round(pcar.get("extra_procurement_cost_mean_crore", 0.0), 2),
-        extra_procurement_cost_p95_crore=round(pcar.get("extra_procurement_cost_p95_crore", 0.0), 2),
-        extra_procurement_cost_p99_crore=round(pcar.get("extra_procurement_cost_p99_crore", 0.0), 2),
+        pcar_mode=pcar.get("pcar_mode", "UNAVAILABLE"),
+        evidence_status=pcar.get("evidence_status", "UNAVAILABLE"),
+        allocation_status=pcar.get("allocation_status", "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"),
+        automotive_end_use_status=pcar.get("automotive_end_use_status", "AUTOMOTIVE_END_USE_SHARE_UNAVAILABLE"),
+        national_import_label=pcar.get("national_import_label", "INDIA_WIDE_IMPORT_EXPOSURE"),
+        industry_baseline_crore=pcar.get("industry_baseline_crore"),
+        scenario_label=pcar.get("scenario_label"),
+        allocation_unavailable_reason=pcar.get("allocation_unavailable_reason"),
+        effective_base_crore=pcar.get("effective_base_crore"),
+        mean_loss_crore=_round_opt(pcar.get("mean_loss_crore")),
+        pcar_95_crore=_round_opt(pcar.get("pcar_95_crore")),
+        pcar_99_crore=_round_opt(pcar.get("pcar_99_crore")),
+        worst_case_loss_crore=_round_opt(pcar.get("worst_case_loss_crore")),
+        extra_procurement_cost_mean_crore=_round_opt(pcar.get("extra_procurement_cost_mean_crore")),
+        extra_procurement_cost_p95_crore=_round_opt(pcar.get("extra_procurement_cost_p95_crore")),
+        extra_procurement_cost_p99_crore=_round_opt(pcar.get("extra_procurement_cost_p99_crore")),
         lost_output_value_mean_crore=pcar.get("lost_output_value_mean_crore"),
         lost_output_value_p95_crore=pcar.get("lost_output_value_p95_crore"),
         lost_output_value_p99_crore=pcar.get("lost_output_value_p99_crore"),
@@ -1071,6 +1161,10 @@ async def calculate_custom_bom(req: CustomBOMRequest):
 
     return CustomBOMResponse(
         company_name=custom_pcar.get("company_name", req.company_name),
+        pcar_mode=custom_pcar.get("pcar_mode", "CUSTOM_BOM"),
+        evidence_status=custom_pcar.get("evidence_status", "SOURCE_BASED_ESTIMATE"),
+        allocation_status=custom_pcar.get("allocation_status", "CUSTOM_BOM_VERIFIED_INPUTS"),
+        input_source=custom_pcar.get("input_source", "user_supplied_bom"),
         effective_base_crore=float(custom_pcar.get("effective_base_crore", custom_pcar.get("total_baseline_crore", 0.0))),
         component_count=int(custom_pcar.get("component_count", custom_pcar.get("num_components", len(components_raw)))),
         mean_loss_crore=round(float(custom_pcar.get("mean_loss_crore", 0.0)), 2),
@@ -1110,6 +1204,24 @@ async def simulate_operations_endpoint(req: OperationalSimulationRequest):
     """
     t0 = time.perf_counter()
     result = simulate_operations(req)
+    result["pipeline_time_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    return result
+
+
+@app.post(
+    "/api/v1/duration-impact",
+    tags=["Operational Simulation"],
+    summary="Disruption Duration Impact Analysis across 7/14/30/60/90-day scenarios",
+    dependencies=[Depends(require_authenticated)],
+)
+async def duration_impact_endpoint(req: DurationImpactRequest):
+    """
+    Evaluates how procurement financial exposure, inventory buffer depletion, and
+    alternative-sourcing recovery vary across 7/14/30/60/90-day disruption durations.
+    Reuses Module F and preserves existing PCaR non-additivity.
+    """
+    t0 = time.perf_counter()
+    result = analyze_duration_impact(req)
     result["pipeline_time_ms"] = round((time.perf_counter() - t0) * 1000, 1)
     return result
 
@@ -1246,6 +1358,7 @@ class ReportRequest(BaseModel):
     engine: str = Field(default="fast", description="Inference engine: 'fast' or 'slm'")
     mc_samples: Optional[int] = Field(default=10000, ge=100, le=500000, description="Monte Carlo sample count")
     trusted_provenance_id: Optional[str] = Field(default=None, description="Optional server-issued provenance ID")
+    calculation_mode: Optional[str] = Field(default=None, description="Optional PCaR calculation mode: UNAVAILABLE | SCENARIO | CUSTOM_BOM")
 
     model_config = {"extra": "ignore"}
 
@@ -1268,10 +1381,34 @@ class ReportResponse(BaseModel):
     confirmed_alert_eligible: Optional[bool] = None
     pcar_attribution: Optional[Dict[str, Any]] = None
     report_url: str
+    report_role: Optional[str] = None
 
-@app.post("/api/v1/generate-report", response_model=ReportResponse, dependencies=[Depends(require_authenticated)])
-async def generate_report_endpoint(req: ReportRequest):
-    """Generate executive decision support report running the full server-side pipeline."""
+@app.post("/api/v1/generate-report", response_model=ReportResponse)
+async def generate_report_endpoint(
+    req: ReportRequest,
+    view: Optional[str] = None,
+    current_user: Dict[str, Any] = Depends(require_authenticated),
+):
+    """Generate role-specific executive decision support report running the full server-side pipeline."""
+    user_roles = [str(r).strip().lower() for r in (current_user.get("roles") or [])]
+    is_admin = "admin" in user_roles
+    jwt_report_role = "analyst" if (is_admin or "analyst" in user_roles) else "officer"
+
+    if view is not None and view.strip() != "":
+        req_view = view.strip().lower()
+        if req_view not in ("officer", "analyst"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported report view '{view}'. Supported views: officer, analyst.",
+            )
+        if not is_admin and req_view != jwt_report_role:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Unauthorized report view '{req_view}' for authenticated role '{jwt_report_role}'.",
+            )
+        effective_role = req_view
+    else:
+        effective_role = jwt_report_role
     # 1. Sanitize headline
     clean_headline, _ = sanitize_headline(req.headline)
 
@@ -1313,7 +1450,11 @@ async def generate_report_endpoint(req: ReportRequest):
     mc_result = run_monte_carlo(probabilities, n_samples=samples)
 
     # 6. PCaR calculation for selected OEM
-    macro_pcar = calculate_pcar(mc_result, company_name="Entire Indian Automotive Industry")
+    macro_pcar = calculate_pcar(
+        mc_result,
+        company_name="Entire Indian Automotive Industry",
+        calculation_mode=req.calculation_mode,
+    )
     company = req.oem if req.oem else "Maruti Suzuki"
     if company in ("Macro (aggregate)", "Entire Indian Automotive Industry"):
         pcar_metrics = _sanitize_pcar(macro_pcar)
@@ -1322,7 +1463,9 @@ async def generate_report_endpoint(req: ReportRequest):
             company_pcar = calculate_pcar_by_company(company, macro_pcar)
             pcar_metrics = _sanitize_pcar(company_pcar)
         except (ValueError, KeyError):
-            pcar_metrics = _sanitize_pcar(calculate_pcar(mc_result, company_name=company))
+            pcar_metrics = _sanitize_pcar(
+                calculate_pcar(mc_result, company_name=company, calculation_mode=req.calculation_mode)
+            )
 
     prov_entry = _verify_trusted_provenance(req.trusted_provenance_id, clean_headline)
     trust_info = _enforce_evidence_trust_boundary(risk_result, prov_entry, grounding, risk_score)
@@ -1332,9 +1475,14 @@ async def generate_report_endpoint(req: ReportRequest):
         company_name=company,
         n_samples=samples,
         random_seed=42,
+        calculation_mode=req.calculation_mode,
     )
     pcar_attribution = compute_pcar_attribution(pcar_metrics, baseline_pcar, risk_state=risk_state)
 
+    ev_quality = _compute_evidence_quality(trust_info, prov_entry, grounding, pcar_metrics)
+
+    G_health = get_grounding_graph()
+    graph_ok = verify_graph_integrity(G_health)
     pipeline_result = {
         "headline": clean_headline,
         "engine_used": engine_used,
@@ -1346,14 +1494,32 @@ async def generate_report_endpoint(req: ReportRequest):
         "risk_label": risk_label,
         "risk_state": risk_state,
         "risk_state_label": trust_info["risk_state_label"],
+        "event_verification_status": ev_quality["event_verification_status"],
+        "evidence_confidence": ev_quality["evidence_confidence"],
+        "evidence_confidence_reason": ev_quality["evidence_confidence_reason"],
+        "data_completeness": ev_quality["data_completeness"],
+        "assumption_dependency": ev_quality["assumption_dependency"],
         "requires_human_confirmation": trust_info["requires_human_confirmation"],
         "confirmed_alert_eligible": trust_info["confirmed_alert_eligible"],
         "mc_result": mc_result,
         "pcar_metrics": pcar_metrics,
         "pcar_attribution": pcar_attribution,
+        "tradestat_summary": compute_tradestat_analytics(),
+        "automotive_end_use_summary": _safe_automotive_end_use_summary(),
+        "access_context": {
+            "username": str(current_user.get("username") or "authenticated_user"),
+            "roles": user_roles,
+            "report_role": effective_role,
+        },
+        "system_health": {
+            "api_version": "2.0.0",
+            "graph_hash": "31f67108669b9208" if graph_ok else "INTEGRITY_MISMATCH",
+            "graph_nodes": G_health.number_of_nodes(),
+            "graph_edges": G_health.number_of_edges(),
+        },
     }
 
-    report = generate_report(pipeline_result)
+    report = generate_report(pipeline_result, role=effective_role)
     report_data = report.get("data") or {}
     return ReportResponse(
         **report,
@@ -1364,6 +1530,127 @@ async def generate_report_endpoint(req: ReportRequest):
         pcar_attribution=report_data.get("pcar", {}).get("pcar_attribution") or pcar_attribution,
     )
 
+
+
+# ── TRADESTAT Official Indian Import Intelligence Endpoints ─────────
+
+def _validate_hs_param(hs_code: Optional[str]) -> Optional[str]:
+    if hs_code is None or hs_code == "":
+        return None
+    clean = str(hs_code).strip()
+    if clean not in TARGET_HS_CODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported hs_code '{clean}'. Supported codes: {list(TARGET_HS_CODES)}.",
+        )
+    return clean
+
+
+@app.get("/api/v1/tradestat/summary", tags=["TRADESTAT"], dependencies=[Depends(require_authenticated)])
+async def get_tradestat_summary(hs_code: Optional[str] = None, financial_year: Optional[str] = None):
+    code = _validate_hs_param(hs_code)
+    return compute_tradestat_analytics(hs_code=code, financial_year=financial_year)
+
+
+@app.get("/api/v1/tradestat/annual", tags=["TRADESTAT"], dependencies=[Depends(require_authenticated)])
+async def get_tradestat_annual(hs_code: Optional[str] = None):
+    code = _validate_hs_param(hs_code)
+    rows = load_annual_imports(validated_only=True)
+    if code:
+        rows = [r for r in rows if r.get("hs_code") == code]
+    return {"source": "TRADESTAT_EIDB", "count": len(rows), "records": rows}
+
+
+@app.get("/api/v1/tradestat/monthly", tags=["TRADESTAT"], dependencies=[Depends(require_authenticated)])
+async def get_tradestat_monthly():
+    return load_monthly_imports()
+
+
+@app.get("/api/v1/tradestat/country", tags=["TRADESTAT"], dependencies=[Depends(require_authenticated)])
+async def get_tradestat_country(hs_code: Optional[str] = None):
+    code = _validate_hs_param(hs_code)
+    rows = load_annual_country_imports(validated_only=True)
+    if code:
+        rows = [r for r in rows if r.get("hs_code") == code]
+    return {"source": "TRADESTAT_EIDB", "country_focus": "China (CHINA P RP)", "count": len(rows), "records": rows}
+
+
+@app.get("/api/v1/tradestat/validation", tags=["TRADESTAT"], dependencies=[Depends(require_authenticated)])
+async def get_tradestat_validation():
+    return {
+        "validation_summary": load_validation_summary(),
+        "reconciliation_report": load_reconciliation_report(),
+        "workbook_inventory": load_tradestat_inventory(),
+    }
+
+
+@app.get("/api/v1/tradestat/hs-breakdown", tags=["TRADESTAT"], dependencies=[Depends(require_authenticated)])
+async def get_tradestat_hs_breakdown():
+    return get_hs_breakdown()
+
+
+def _safe_automotive_end_use_summary() -> Optional[Dict[str, Any]]:
+    try:
+        return get_automotive_end_use_summary()
+    except FileNotFoundError:
+        return None
+
+
+@app.get("/api/v1/tradestat/automotive-end-use/summary", tags=["TRADESTAT", "Automotive End-Use"], dependencies=[Depends(require_authenticated)])
+async def get_auto_end_use_summary_endpoint():
+    try:
+        return get_automotive_end_use_summary()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/v1/tradestat/automotive-end-use/annual", tags=["TRADESTAT", "Automotive End-Use"], dependencies=[Depends(require_authenticated)])
+async def get_auto_end_use_annual_endpoint(hs_code: Optional[str] = None, financial_year: Optional[str] = None):
+    try:
+        return get_automotive_end_use_annual(hs_code=hs_code, financial_year=financial_year)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/v1/tradestat/automotive-end-use/benchmarks", tags=["TRADESTAT", "Automotive End-Use"], dependencies=[Depends(require_authenticated)])
+async def get_auto_end_use_benchmarks_endpoint():
+    try:
+        return get_automotive_end_use_benchmarks()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/v1/tradestat/automotive-end-use/sources", tags=["TRADESTAT", "Automotive End-Use"], dependencies=[Depends(require_authenticated)])
+async def get_auto_end_use_sources_endpoint():
+    try:
+        return get_automotive_end_use_sources()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/v1/tradestat/automotive-end-use/validation", tags=["TRADESTAT", "Automotive End-Use"], dependencies=[Depends(require_authenticated)])
+async def get_auto_end_use_validation_endpoint():
+    try:
+        return get_automotive_end_use_validation()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/v1/tradestat/automotive-end-use/export", tags=["TRADESTAT", "Automotive End-Use"], dependencies=[Depends(require_authenticated)])
+async def export_auto_end_use_endpoint(format: str = "json", dataset: str = "feed"):
+    try:
+        exported = export_automotive_end_use_dataset(fmt=format, dataset=dataset)
+        return Response(
+            content=exported["content"],
+            media_type=exported["content_type"],
+            headers={"Content-Disposition": f'attachment; filename="{exported["filename"]}"'},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # ── Auth token endpoint ──────────────────────────────────────────
@@ -1567,6 +1854,7 @@ def _enforce_evidence_trust_boundary(
         return {
             "risk_state": "confirmed_observed_disruption",
             "risk_state_label": "Confirmed Observed Disruption",
+            "event_verification_status": "CONFIRMED",
             "confirmed_alert_eligible": True,
             "confirmed_disruption_count_eligible": True,
             "requires_human_confirmation": False,
@@ -1577,6 +1865,7 @@ def _enforce_evidence_trust_boundary(
         return {
             "risk_state": "suppressed_signal",
             "risk_state_label": risk_result.get("risk_state_label", "Suppressed Signal (Non-Disruptive / Out-of-Scope / Unverified)"),
+            "event_verification_status": "REJECTED",
             "confirmed_alert_eligible": False,
             "confirmed_disruption_count_eligible": False,
             "requires_human_confirmation": bool(risk_result.get("requires_human_confirmation", False)),
@@ -1593,6 +1882,7 @@ def _enforce_evidence_trust_boundary(
         return {
             "risk_state": "potential_scenario",
             "risk_state_label": label,
+            "event_verification_status": "UNVERIFIED",
             "confirmed_alert_eligible": False,
             "confirmed_disruption_count_eligible": False,
             "requires_human_confirmation": True,
@@ -1602,10 +1892,56 @@ def _enforce_evidence_trust_boundary(
     return {
         "risk_state": "potential_scenario",
         "risk_state_label": risk_result.get("risk_state_label", "Potential / Unconfirmed Scenario (Human Confirmation Required)"),
+        "event_verification_status": "POTENTIAL",
         "confirmed_alert_eligible": False,
         "confirmed_disruption_count_eligible": False,
         "requires_human_confirmation": True,
         "confirmation_eligible": False,
+    }
+
+
+def _compute_evidence_quality(
+    trust_info: Dict[str, Any],
+    prov_entry: Optional[Dict[str, Any]],
+    grounding: Dict[str, Any],
+    pcar_metrics: Optional[Dict[str, Any]],
+) -> Dict[str, str]:
+    """
+    Separate Evidence Confidence, Data Completeness, and Assumption Dependency
+    from deterministic risk severity (HIGH risk score != HIGH evidence confidence).
+    """
+    ev_status = str(trust_info.get("event_verification_status") or "UNVERIFIED").upper()
+    verified_entities = int((grounding.get("summary") or {}).get("verified_count", 0))
+    corroborated = bool(prov_entry and prov_entry.get("independently_corroborated"))
+    human_confirmed = bool(prov_entry and prov_entry.get("source_type") == "human_officer_confirmed")
+    pcar_mode = (pcar_metrics or {}).get("pcar_mode", "UNAVAILABLE")
+
+    if ev_status == "CONFIRMED" and corroborated and pcar_mode == "CUSTOM_BOM":
+        ev_conf = "HIGH"
+        reason = "Confirmed & corroborated event with verified grounding and Custom BOM procurement inputs."
+    elif ev_status == "CONFIRMED" and (corroborated or human_confirmed):
+        ev_conf = "MODERATE"
+        reason = "Event confirmed/corroborated, but OEM-specific procurement BOM data is unavailable (macro/heuristic only)."
+    elif ev_status in ("POTENTIAL", "UNVERIFIED") and prov_entry is not None and verified_entities >= 1:
+        ev_conf = "LOW_TO_MODERATE"
+        reason = "Source metadata & graph grounding present, but event lacks independent corroboration or human officer confirmation."
+    else:
+        ev_conf = "LOW"
+        reason = "Uncorroborated text/signal without independent source verification or OEM procurement evidence."
+
+    if pcar_mode == "CUSTOM_BOM":
+        data_comp = "COMPLETE_WITH_BOM"
+    elif verified_entities >= 1:
+        data_comp = "PARTIAL_MACRO_ONLY"
+    else:
+        data_comp = "UNVERIFIED_TEXT_ONLY"
+
+    return {
+        "event_verification_status": ev_status,
+        "evidence_confidence": ev_conf,
+        "evidence_confidence_reason": reason,
+        "data_completeness": data_comp,
+        "assumption_dependency": "HIGH_TIER_LOOKUP_AND_HEURISTIC_DR",
     }
 
 
@@ -1658,6 +1994,7 @@ def _compute_baseline_pcar(
     random_seed: int = 42,
     baseline_revenue_crore: Optional[float] = None,
     baseline_output_value_crore: Optional[float] = None,
+    calculation_mode: Optional[str] = None,
 ) -> dict:
     """Compute the LOW-state baseline PCaR floor for attribution comparison."""
     base_probs = simulate_causal_impact({"is_disruption": False, "severity": 0, "duration_days": 0})
@@ -1670,6 +2007,7 @@ def _compute_baseline_pcar(
             company_name="Entire Indian Automotive Industry",
             baseline_output_value_crore=baseline_output_value_crore,
             random_seed=random_seed,
+            calculation_mode=calculation_mode,
         )
     macro_base = calculate_pcar(
         base_mc,
@@ -1677,6 +2015,7 @@ def _compute_baseline_pcar(
         company_name="Entire Indian Automotive Industry",
         baseline_output_value_crore=baseline_output_value_crore,
         random_seed=random_seed,
+        calculation_mode=calculation_mode,
     )
     try:
         return calculate_pcar_by_company(company_name, macro_base)
@@ -1687,6 +2026,7 @@ def _compute_baseline_pcar(
             company_name=company_name,
             baseline_output_value_crore=baseline_output_value_crore,
             random_seed=random_seed,
+            calculation_mode=calculation_mode,
         )
 
 

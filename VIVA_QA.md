@@ -101,3 +101,15 @@ No. It sanitizes a set of prompt-injection patterns and avoids requiring credent
 ## 25. What would be required before enterprise deployment?
 
 At minimum: independently labeled held-out data, domain-expert review, primary-source verification, refreshed trade data, empirical distribution fitting, real BOM/output baselines, authentication and authorization, operational telemetry, monitoring, model-risk controls, and a prescriptive workflow validated by procurement teams.
+
+## 26. How does CounterVerse handle 7, 14, 30, 60, and 90-day disruption durations without simply multiplying PCaR by days?
+
+**NEWLY IMPLEMENTED:** `analyze_duration_impact()` in `src/module_f_ops_sim.py` (exposed via `POST /api/v1/duration-impact`) reuses Module F day-by-day inventory conservation (`opening + arrivals - consumed = closing`) and alternative-supplier lead-time recovery across a common evaluation horizon (default 90 days) for `7/14/30/60/90`-day disruption durations. Portfolio PCaR remains a separate non-additive reference.
+
+## 27. How does the system distinguish fresh vs. historical news and scenario forecasts vs. predictions?
+
+**NEWLY IMPLEMENTED:** `classify_news_freshness()` in `src/news_verification.py` classifies articles using UTC publication dates against a user-configurable threshold (default `7` days: `Fresh Signal`, `Aging Signal`, `Historical Signal`, `Unverified Date`), and the Temporal Context panel + PDF report explicitly state: *"Scenario-Based Financial Forecast — Not a Guaranteed Prediction."*
+
+## 28. What data limitations are disclosed vs. proposed for future work?
+
+**ALREADY IMPLEMENTED / NEWLY IMPLEMENTED:** `GovernanceView.tsx` now lists a 10-point **Data Limitations & Transparency** block (2022 UN Comtrade baseline, 2021 SIAM calibration, heuristic dependency ratios, simulated MC assumptions, static 8-node graph, RSS metadata vs. unresolved publisher URLs, GDELT availability). **PROPOSED / FUTURE WORK** items (live UN Comtrade, ERP/MES feeds, Neo4j multi-tier graph, empirical spot-premium fitting) are explicitly separated.

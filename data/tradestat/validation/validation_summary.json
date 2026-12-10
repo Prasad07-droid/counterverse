@@ -1,0 +1,232 @@
+{
+  "generated_at_utc": "2026-12-09T16:18:00Z",
+  "overall_status": "PASS_WITH_WARNINGS",
+  "counts": {
+    "pass": 17,
+    "warning": 3,
+    "fail": 0,
+    "deduplicated_overlaps": 6
+  },
+  "rules": [
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8112",
+      "financial_year": "2024-25",
+      "rule": "overlapping_workbook_dedup",
+      "result": "PASS",
+      "observed": 650.11,
+      "expected": 650.11,
+      "explanation": "Overlapping FY value matches across sequential TRADESTAT exports.",
+      "source_workbook": "tradestat_commodity_hs8112_2024_2026.xlsx"
+    },
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8541",
+      "financial_year": "2022-23",
+      "rule": "overlapping_workbook_dedup",
+      "result": "PASS",
+      "observed": 30553.72,
+      "expected": 30553.72,
+      "explanation": "Overlapping FY value matches across sequential TRADESTAT exports.",
+      "source_workbook": "tradestat_commodity_hs8541_2022_2024.xlsx"
+    },
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8541",
+      "financial_year": "2023-24",
+      "rule": "overlapping_workbook_dedup",
+      "result": "PASS",
+      "observed": 66034.64,
+      "expected": 66034.64,
+      "explanation": "Overlapping FY value matches across sequential TRADESTAT exports.",
+      "source_workbook": "tradestat_commodity_hs8541_2023_2025.xlsx"
+    },
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8542",
+      "financial_year": "2022-23",
+      "rule": "overlapping_workbook_dedup",
+      "result": "PASS",
+      "observed": 129702.16,
+      "expected": 129702.16,
+      "explanation": "Overlapping FY value matches across sequential TRADESTAT exports.",
+      "source_workbook": "tradestat_commodity_hs8542_2022_2024.xlsx"
+    },
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8542",
+      "financial_year": "2023-24",
+      "rule": "overlapping_workbook_dedup",
+      "result": "PASS",
+      "observed": 171482.13,
+      "expected": 171482.13,
+      "explanation": "Overlapping FY value matches across sequential TRADESTAT exports.",
+      "source_workbook": "tradestat_commodity_hs8542_2023_2025.xlsx"
+    },
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8542",
+      "financial_year": "2024-25",
+      "rule": "overlapping_workbook_dedup",
+      "result": "PASS",
+      "observed": 208611.71,
+      "expected": 208611.71,
+      "explanation": "Overlapping FY value matches across sequential TRADESTAT exports.",
+      "source_workbook": "tradestat_commodity_hs8542_2024_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8542",
+      "financial_year": "2022-23",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 129702.16,
+      "expected": 129702.16,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8542_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8542",
+      "financial_year": "2023-24",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 171482.13,
+      "expected": 171482.13,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8542_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8542",
+      "financial_year": "2024-25",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 208611.71,
+      "expected": 208611.71,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8542_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8542",
+      "financial_year": "2025-26",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 268234.92,
+      "expected": 268234.92,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8542_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8541",
+      "financial_year": "2022-23",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 30553.72,
+      "expected": 30553.72,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8541_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8541",
+      "financial_year": "2023-24",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 66034.64,
+      "expected": 66034.64,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8541_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8541",
+      "financial_year": "2024-25",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 48017.62,
+      "expected": 48017.62,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8541_2021_2026.xlsx"
+    },
+    {
+      "dataset": "annual_imports",
+      "hs_code": "8541",
+      "financial_year": "2025-26",
+      "rule": "fy_coverage_standalone_commodity",
+      "result": "WARNING",
+      "observed": "missing",
+      "expected": "present",
+      "explanation": "Standalone commodity-wise sheet missing for HS 8541 FY 2025-26; India commodity total sourced from country-wise sheet if present.",
+      "source_workbook": "tradestat_eidb_china_hs8541_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8112",
+      "financial_year": "2022-23",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 574.17,
+      "expected": 574.17,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8112_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8112",
+      "financial_year": "2023-24",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 631.71,
+      "expected": 631.71,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8112_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8112",
+      "financial_year": "2024-25",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 650.11,
+      "expected": 650.11,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8112_2021_2026.xlsx"
+    },
+    {
+      "dataset": "reconciliation",
+      "hs_code": "8112",
+      "financial_year": "2025-26",
+      "rule": "annual_vs_country_india_total",
+      "result": "PASS",
+      "observed": 774.26,
+      "expected": 774.26,
+      "explanation": "India-wide total matches across commodity and China sheets (diff=0.0 Cr; China share diff=0.0 pp).",
+      "source_workbook": "tradestat_eidb_china_hs8112_2021_2026.xlsx"
+    },
+    {
+      "dataset": "monthly_imports",
+      "hs_code": "ALL",
+      "financial_year": "ALL",
+      "rule": "monthly_coverage_check",
+      "result": "WARNING",
+      "observed": "0 files",
+      "expected": "monthly workbooks if available",
+      "explanation": "No monthly or monthly-country TRADESTAT workbooks were uploaded; monthly reconciliation skipped without fabricating data.",
+      "source_workbook": "N/A"
+    },
+    {
+      "dataset": "hs_8112",
+      "hs_code": "8112",
+      "financial_year": "ALL",
+      "rule": "hs8112_granularity_check",
+      "result": "WARNING",
+      "observed": "4-digit HS 8112 only",
+      "expected": "HS6/HS8 Gallium & Germanium isolation",
+      "explanation": "HS 8112 \u2014 Broad Metal Category; Gallium/Germanium-specific value not isolated.",
+      "source_workbook": "tradestat_eidb_china_hs8112_2021_2026.xlsx"
+    }
+  ]
+}

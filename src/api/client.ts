@@ -145,6 +145,20 @@ export async function postSimulateOperations(payload: Record<string, any>): Prom
   );
 }
 
+/**
+ * Call POST /api/v1/duration-impact to evaluate 7/14/30/60/90-day scenarios.
+ */
+export async function postDurationImpact(payload: Record<string, any>): Promise<ApiResult<any>> {
+  return fetchStrict<any>(
+    '/api/v1/duration-impact',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    15000
+  );
+}
+
 async function fetchWithTimeout<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -296,6 +310,63 @@ export async function postDecisionAction(payload: {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+/**
+ * TRADESTAT Official Indian Import Intelligence endpoints
+ */
+export async function getTradestatSummary(hsCode?: string, financialYear?: string): Promise<any | null> {
+  const params = new URLSearchParams();
+  if (hsCode) params.set('hs_code', hsCode);
+  if (financialYear) params.set('financial_year', financialYear);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return fetchWithTimeout<any>(`/api/v1/tradestat/summary${qs}`, { method: 'GET' });
+}
+
+export async function getTradestatValidation(): Promise<any | null> {
+  return fetchWithTimeout<any>('/api/v1/tradestat/validation', { method: 'GET' });
+}
+
+export async function getTradestatHsBreakdown(): Promise<any | null> {
+  return fetchWithTimeout<any>('/api/v1/tradestat/hs-breakdown', { method: 'GET' });
+}
+
+/**
+ * Automotive End-Use Intelligence Layer endpoints
+ */
+export async function getAutomotiveEndUseSummary(): Promise<any | null> {
+  return fetchWithTimeout<any>('/api/v1/tradestat/automotive-end-use/summary', { method: 'GET' });
+}
+
+export async function getAutomotiveEndUseAnnual(hsCode?: string, financialYear?: string): Promise<any | null> {
+  const params = new URLSearchParams();
+  if (hsCode) params.set('hs_code', hsCode);
+  if (financialYear) params.set('financial_year', financialYear);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return fetchWithTimeout<any>(`/api/v1/tradestat/automotive-end-use/annual${qs}`, { method: 'GET' });
+}
+
+export async function getAutomotiveEndUseBenchmarks(): Promise<any | null> {
+  return fetchWithTimeout<any>('/api/v1/tradestat/automotive-end-use/benchmarks', { method: 'GET' });
+}
+
+export async function getAutomotiveEndUseSources(): Promise<any | null> {
+  return fetchWithTimeout<any>('/api/v1/tradestat/automotive-end-use/sources', { method: 'GET' });
+}
+
+export async function getAutomotiveEndUseValidation(): Promise<any | null> {
+  return fetchWithTimeout<any>('/api/v1/tradestat/automotive-end-use/validation', { method: 'GET' });
+}
+
+export async function exportAutomotiveEndUse(format: 'json' | 'csv', dataset: string = 'feed'): Promise<string | null> {
+  if (!BASE_URL) return null;
+  const params = new URLSearchParams({ format, dataset });
+  const resp = await fetch(`${BASE_URL}/api/v1/tradestat/automotive-end-use/export?${params.toString()}`, {
+    method: 'GET',
+    headers: getAuthHeaders(),
+  });
+  if (!resp.ok) return null;
+  return await resp.text();
 }
 
 

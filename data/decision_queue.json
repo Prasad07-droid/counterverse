@@ -13,14 +13,32 @@
     "cost_crore": 18.0,
     "stale_warning": "UN Comtrade baseline vintage is 2022; spot prices may fluctuate",
     "unverified_warning": "Chemical precursor distributor unverified in tier-2 node mapping",
-    "status": "PENDING",
-    "assigned_to": null,
+    "status": "RESOLVED",
+    "assigned_to": "Procurement Officer (Semiconductors)",
     "audit_trail": [
       {
         "action": "ingested",
         "actor": "system",
         "timestamp": "2026-10-18T10:00:00Z",
         "notes": "Automated ingestion via GDELT / Customs feed"
+      },
+      {
+        "action": "acknowledge",
+        "actor": "Procurement Officer (Semiconductors)",
+        "timestamp": "2026-12-07T12:33:48.308012+00:00",
+        "notes": "Event EVT-2026-001 acknowledged by Procurement Officer (Semiconductors)."
+      },
+      {
+        "action": "assign",
+        "actor": "Procurement Officer (Semiconductors)",
+        "timestamp": "2026-12-07T12:33:52.113230+00:00",
+        "notes": "Semiconductor Procurement Desk"
+      },
+      {
+        "action": "resolve",
+        "actor": "Procurement Officer (Semiconductors)",
+        "timestamp": "2026-12-07T12:33:56.025691+00:00",
+        "notes": "Approved PO & Dual-Source Contract"
       }
     ]
   },

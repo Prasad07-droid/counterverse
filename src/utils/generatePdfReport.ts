@@ -14,14 +14,16 @@ export interface ReportData {
   incidentHeadline: string;
   stressVector: string;
   oemName: string;
-  allocatedBaselineCr: number;
+  allocatedBaselineCr: number | null;
   meanDropPct: number;
   p95DropPct: number;
-  p95PCaRCr: number;
+  p95PCaRCr: number | null;
   directiveTitle: string;
   directiveDescription: string;
   recommendedAction?: string;
   netBenefitCr?: number;
+  role?: 'officer' | 'analyst';
+  eventVerificationStatus?: 'UNVERIFIED' | 'POTENTIAL' | 'CONFIRMED' | 'REJECTED';
 }
 
 export function createClientPdfBlob(data: ReportData): Blob {
@@ -34,13 +36,33 @@ export function createClientPdfBlob(data: ReportData): Blob {
   const headline = esc(data.incidentHeadline.slice(0, 110));
   const vector = esc(data.stressVector);
   const oem = esc(data.oemName);
-  const baseline = `${data.allocatedBaselineCr.toLocaleString('en-IN')} Cr`;
+  const baseline = data.allocatedBaselineCr != null
+    ? `${data.allocatedBaselineCr.toLocaleString('en-IN')} Cr (SCENARIO — NOT VERIFIED PROCUREMENT)`
+    : 'UNAVAILABLE (procurement/BOM evidence required)';
   const meanDrop = `${data.meanDropPct.toFixed(1)}%`;
   const p95Drop = `${data.p95DropPct.toFixed(1)}%`;
-  const pcar = `INR ${data.p95PCaRCr.toLocaleString('en-IN')} Cr`;
-  const directive = esc(data.directiveTitle || 'Qualify Dual Source');
-  const dirDesc = esc(data.directiveDescription || 'Reduce single-origin dependency for critical semiconductor inputs.');
-  const recAction = esc(data.recommendedAction || 'Activate domestic secondary supplier & spot buffer allocation');
+  const pcar = data.p95PCaRCr != null
+    ? `INR ${data.p95PCaRCr.toLocaleString('en-IN')} Cr (SCENARIO — NOT VERIFIED PROCUREMENT)`
+    : 'UNAVAILABLE (MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE)';
+  const evStatus = data.eventVerificationStatus || 'UNVERIFIED';
+  const defaultDirective =
+    evStatus === 'POTENTIAL'
+      ? 'Preparedness & Supplier Assessment'
+      : evStatus === 'REJECTED'
+      ? 'Close or Continue Monitoring'
+      : 'Monitor & Verify (Human Review Required)';
+  const directive = esc(data.directiveTitle || defaultDirective);
+  const dirDesc = esc(
+    data.directiveDescription ||
+      'Offline fallback: verify source corroboration and OEM procurement/BOM inputs before taking operational action.'
+  );
+  const recAction = esc(data.recommendedAction || defaultDirective);
+
+  const roleLabel = data.role === 'analyst' ? 'ANALYST' : 'OFFICER';
+  const bannerTitle =
+    data.role === 'analyst'
+      ? 'ANALYST DECISION REPORT (OFFLINE FALLBACK)'
+      : 'OFFICER DECISION REPORT (OFFLINE FALLBACK)';
 
   // Build PDF streams
   const streamLines = [
@@ -49,17 +71,17 @@ export function createClientPdfBlob(data: ReportData): Blob {
     '30 720 552 60 re f',
     // Banner title
     'BT',
-    '/F1 18 Tf',
+    '/F1 16 Tf',
     '1 1 1 rg',
     '45 750 Td',
-    '(COUNTERVERSE CAUSAL AI - DECISION SUPPORT REPORT) Tj',
+    `(${bannerTitle} - ${roleLabel}) Tj`,
     'ET',
     // Banner subtitle & metadata
     'BT',
     '/F2 9 Tf',
     '0.2 0.8 1 rg',
     '45 732 Td',
-    `(${reportId}  |  Generated: ${timestamp}  |  Classification: STRICTLY CONFIDENTIAL) Tj`,
+    `(${reportId}  |  Generated: ${timestamp}  |  Internal Governance & Academic Evaluation) Tj`,
     'ET',
 
     // Section 1: Executive Summary
@@ -193,7 +215,7 @@ export function createClientPdfBlob(data: ReportData): Blob {
     '/F2 8 Tf',
     '0.5 0.5 0.5 rg',
     '30 65 Td',
-    '(Confidential - Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing Supply Chain Intelligence Platform - All Rights Reserved) Tj',
+    '(Academic Decision-Support Output | Scenario-Based Analysis | Not Audited OEM Procurement or Accounting Data | Human Verification Required) Tj',
     '460 65 Td',
     '(Page 1 of 1) Tj',
     'ET',

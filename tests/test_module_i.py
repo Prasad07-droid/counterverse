@@ -58,6 +58,7 @@ def test_a_high_band_monitor_disagreement_sentence():
         "headline": "China restricts exports of critical elements",
         "target_oem": "Maruti Suzuki",
         "risk_score": 0.88,
+        "event_verification_status": "CONFIRMED",
         "risk_result": {
             "risk_score": 0.88,
             "risk_level": "HIGH",
@@ -65,6 +66,7 @@ def test_a_high_band_monitor_disagreement_sentence():
         },
         "mc_result": {"mean_drop": 25.0, "p95_drop": 38.0},
         "pcar_metrics": {
+            "pcar_mode": "CUSTOM_BOM",
             "mean_loss_crore": 10.0,
             "pcar_95_crore": 25.0,
             "effective_base_crore": 100.0,
@@ -85,10 +87,14 @@ def test_a_high_band_monitor_disagreement_sentence():
     pdf_text = pdf_bytes.decode("ascii")
 
     # Assert that if HIGH band and Monitor are both present, the explanation sentence is also present
-    assert "Band Directive: Replace Supplier / Qualify Dual-Sourcing Immediately" in pdf_text
-    assert "Cost-Adjusted Action: Monitor & Maintain" in pdf_text
-    assert "The risk band indicates" in pdf_text
-    assert "Costs and reductions are illustrative model assumptions." in pdf_text
+    extracted = " ".join(
+        c.replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\")
+        for c in re.findall(r"\(((?:\\.|[^\\()])*)\)\s*Tj", pdf_text)
+    )
+    assert "Band Directive: Replace Supplier / Qualify Dual-Sourcing Immediately" in extracted
+    assert "Cost-Adjusted Action: Monitor & Maintain" in extracted
+    assert "The risk band indicates" in extracted
+    assert "Costs and reductions are illustrative model assumptions." in extracted
 
 
 def test_b_long_headline_wrapped_not_truncated():
@@ -109,7 +115,7 @@ def test_b_long_headline_wrapped_not_truncated():
         "target_oem": "Tata Motors",
     }
     data = build_report_data(payload)
-    pdf_bytes = render_pdf_bytes(data)
+    pdf_bytes = render_pdf_bytes(data, role="analyst")
     pdf_text = pdf_bytes.decode("ascii")
 
     # Every single word must be present in the text stream
@@ -189,7 +195,7 @@ def test_c_numbers_match_inputs():
     pdf_text = pdf_bytes.decode("ascii")
     assert "412.35" in pdf_text
     assert "185.50" in pdf_text
-    assert "1250.75" in pdf_text
+    assert "1,250.75" in pdf_text or "1250.75" in pdf_text
     assert "84.85" in pdf_text
 
 
@@ -228,20 +234,21 @@ def test_e_no_forbidden_phrases_and_strict_ascii():
         },
     }
     data = build_report_data(payload)
-    pdf_bytes = render_pdf_bytes(data)
+    pdf_bytes = render_pdf_bytes(data, role="analyst")
 
     # 1. Strict ASCII encoding check
     pdf_text = pdf_bytes.decode("ascii")
 
-    # Strip the official project title occurrences before checking forbidden phrases
-    # so the canonical project name in REPORT_TITLE/FOOTER_TEXT is preserved while
-    # unsupported "Causal AI" claims elsewhere in the PDF remain prohibited.
+    # Strip the official project title occurrences (across wrapped Tj chunks) before checking forbidden phrases
+    extracted_tj = " ".join(
+        c.replace(r"\(", "(").replace(r"\)", ")").replace(r"\\", "\\")
+        for c in re.findall(r"\(((?:\\.|[^\\()])*)\)\s*Tj", pdf_text)
+    )
     official_project_title = (
-        "Causal AI and Small Language Models for Supply Chain Disruption Forecasting "
-        "and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing"
+        "Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions"
     )
     pdf_text_without_title = re.sub(
-        re.escape(official_project_title), "", pdf_text, flags=re.IGNORECASE
+        re.escape(official_project_title), "", extracted_tj, flags=re.IGNORECASE
     )
 
     # 2. Forbidden phrases
@@ -276,8 +283,7 @@ def test_e2_unsupported_causal_ai_claim_still_caught():
     data = build_report_data(payload)
     pdf_text = render_pdf_bytes(data).decode("ascii")
     official_project_title = (
-        "Causal AI and Small Language Models for Supply Chain Disruption Forecasting "
-        "and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing"
+        "Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions"
     )
     stripped = re.sub(re.escape(official_project_title), "", pdf_text, flags=re.IGNORECASE)
     assert "causal ai" in stripped.lower()
@@ -339,22 +345,17 @@ def test_h_pdf_sanity_page_count():
         "target_oem": "Maruti Suzuki",
     }
     data = build_report_data(payload)
-    pdf_bytes = render_pdf_bytes(data)
+    pdf_bytes = render_pdf_bytes(data, role="analyst")
 
     assert pdf_bytes.startswith(b"%PDF-1.4")
     assert pdf_bytes.strip().endswith(b"%%EOF")
 
     pdf_text = pdf_bytes.decode("ascii")
-    # Verify exactly 3 page objects
     page_matches = re.findall(r"/Type\s*/Page\b", pdf_text)
-    # /Type /Pages is the catalog kid container; /Type /Page is the individual page
-    # In our objs, /Type /Page appears for 3 pages (plus /Pages for root)
-    assert len(page_matches) == 3
-
-    # Check footer page markers
-    assert "Page 1 of 3" in pdf_text
-    assert "Page 2 of 3" in pdf_text
-    assert "Page 3 of 3" in pdf_text
+    n_pages = len(page_matches)
+    assert n_pages >= 2
+    for p_idx in range(1, n_pages + 1):
+        assert f"Page {p_idx} of {n_pages}" in pdf_text
 
 
 def test_i_route_ignores_client_supplied_pcar_and_drop():

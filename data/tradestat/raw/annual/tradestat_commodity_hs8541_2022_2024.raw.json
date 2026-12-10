@@ -1,0 +1,22 @@
+{
+  "source_file": "tradestat_commodity_hs8541_2022_2024.xlsx",
+  "sheet_name": "Sheet1",
+  "hs_code": "8541",
+  "hs_description": "SEMCOND DVS[SCD]( DIOD,TRNSTR,TRNSDCER); P SENST [SCD],P VOLT IF WI...",
+  "records": [
+    {
+      "year": "2022 - 2023",
+      "value_cr": 30553.72,
+      "share_pct": 0.5314,
+      "india_total_cr": 5749801.27,
+      "growth_pct": null
+    },
+    {
+      "year": "2023 - 2024",
+      "value_cr": 66034.64,
+      "share_pct": 1.1832,
+      "india_total_cr": 5581018.95,
+      "growth_pct": 116.13
+    }
+  ]
+}

@@ -26,14 +26,17 @@ import {
   STRESS_VECTORS,
   INITIAL_INCIDENT,
   LIVE_SCRAPED_NEWS,
+  MACRO_BASELINE_CRORE,
   ScrapedNewsArticle
 } from '../../data/mockData';
-import { formatCurrencyValue } from '../../utils/formatters';
+import { computeSafePcarState, NATIONAL_IMPORT_LABEL, SPOT_PREMIUM_MEAN } from '../../utils/pcarMath';
+import { formatCurrencyValue, simulateMonteCarlo } from '../../utils/formatters';
 import { createClientPdfBlob } from '../../utils/generatePdfReport';
 import { postSignal, postSimulate, isLiveApiConfigured, postReport, getLiveScrapedNews } from '../../api/client';
 
 interface ExecutiveWarRoomProps {
   selectedOEM: OEMProfile;
+  simulationSeed?: number;
   onAnalysisComplete?: (result: any) => void;
   latestAnalysisResult?: any;
   onOperationalSimComplete?: (result: any) => void;
@@ -43,6 +46,7 @@ interface ExecutiveWarRoomProps {
 
 export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
   selectedOEM,
+  simulationSeed = 42,
   onAnalysisComplete,
   latestAnalysisResult,
   onOperationalSimComplete,
@@ -87,9 +91,34 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
     return latestAnalysisResult?.simulation?.mc_stats?.mean_drop ?? 29.0;
   });
 
-  // Scaled 95% PCaR: Allocated Baseline * (P95 / 100) * 2.05x spot premium
-  const currentP95PCaR = Math.round(selectedOEM.allocatedBaselineCr * (p95DropPct / 100) * 2.05);
-  const currentMeanLoss = Math.round(selectedOEM.allocatedBaselineCr * (meanDropPct / 100) * 1.25);
+  // Shared portfolio Monte Carlo selector (identical to FinancialExposureView defaults for selectedOEM)
+  const portfolioMC = React.useMemo(
+    () =>
+      simulateMonteCarlo(
+        selectedOEM,
+        35,
+        45,
+        20,
+        selectedOEM.dependencyRatio * 100,
+        10000,
+        simulationSeed
+      ),
+    [selectedOEM, simulationSeed]
+  );
+
+  // Portfolio PCaR state: UNAVAILABLE by default when OEM procurement allocation is unverified
+  const safeQuickState = computeSafePcarState({
+    mode: selectedOEM.allocatedBaselineCr != null ? 'SCENARIO' : 'UNAVAILABLE',
+    oemId: selectedOEM.id,
+    macroBaseline: MACRO_BASELINE_CRORE,
+    share: selectedOEM.marketShare,
+    dependency: selectedOEM.dependencyRatio,
+    meanDrop: portfolioMC.meanDropPct / 100,
+    p95Drop: portfolioMC.p95DropPct / 100,
+    premium: SPOT_PREMIUM_MEAN,
+  });
+  const currentP95PCaR = safeQuickState.pcar95 != null ? Math.round(safeQuickState.pcar95) : null;
+  const currentMeanLoss = safeQuickState.expectedCost != null ? Math.round(safeQuickState.expectedCost) : null;
 
   const handleSelectSample = (sample: typeof PREDEFINED_SAMPLES[0]) => {
     setIncidentText(sample.text);
@@ -416,9 +445,14 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
                 Original Publisher URL Unresolved (RSS Metadata Only)
               </span>
             )}
+            {activeAnalysis.simulation?.event_verification_status && (
+              <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#00c8ff]">
+                Verification: {activeAnalysis.simulation.event_verification_status} · Confidence: {activeAnalysis.simulation.evidence_confidence || 'LOW'}
+              </span>
+            )}
             {activeAnalysis.signal.claim_grounding.rubric_parameters_are_model_assumptions && (
               <span className="text-[#777777]">
-                · Severity/Duration/PCaR = CounterVerse Model Assumptions
+                · Severity/Duration/PCaR = CounterVerse Model Assumptions (Scenario Simulation, Not Future Forecasting)
               </span>
             )}
           </div>
@@ -492,9 +526,13 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             <span className="h-2 w-2 rounded-full bg-[#1787ff]" />
           </div>
           <div className="mt-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#f7f7f7] font-mono text-[#1787ff]">
-                {formatCurrencyValue(currentP95PCaR, 'INR')}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold font-mono text-[#f5a623]">
+                {activeAnalysis?.simulation?.pcar?.pcar_95_crore != null
+                  ? formatCurrencyValue(activeAnalysis.simulation.pcar.pcar_95_crore, 'INR')
+                  : currentP95PCaR != null
+                  ? formatCurrencyValue(currentP95PCaR, 'INR')
+                  : 'UNAVAILABLE'}
               </h3>
               {(!hasAnalyzed || activeAnalysis?.isOffline) && (
                 <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.2 text-[8px] font-mono font-bold text-[#f5a623]">
@@ -508,20 +546,23 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
                   <strong className="text-[#f7f7f7]">
                     {activeAnalysis.simulation.pcar_attribution.pcar_attribution_label}
                   </strong>
-                  {' · '}
-                  Baseline Floor: ₹{activeAnalysis.simulation.pcar_attribution.baseline_pcar_95_crore} Cr
-                  {' · '}
-                  Incremental: ₹{activeAnalysis.simulation.pcar_attribution.incremental_pcar_95_crore} Cr
-                  {activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_eligible
+                  {activeAnalysis.simulation.pcar_attribution.baseline_pcar_95_crore != null
+                    ? ` · Baseline Floor: ₹${activeAnalysis.simulation.pcar_attribution.baseline_pcar_95_crore} Cr · Incremental: ₹${activeAnalysis.simulation.pcar_attribution.incremental_pcar_95_crore} Cr`
+                    : ''}
+                  {activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_eligible &&
+                  activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_95_crore != null
                     ? ` · Event-Attributable: ₹${activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_95_crore} Cr`
                     : ' · Event-Attributable PCaR: Not Established'}
                 </>
               ) : (
-                'Frontend estimate: allocated baseline × P95 drop × 2.05 (not the backend PCaR engine)'
+                `${selectedOEM.allocationStatus || 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE'} — procurement/BOM evidence required. India HS 8542 (${formatCurrencyValue(MACRO_BASELINE_CRORE, 'INR')}) = ${NATIONAL_IMPORT_LABEL}.`
               )}
             </p>
+            <p className="mt-1 text-[10px] font-mono text-[#94a3b8]">
+              Incident drop rates (unsourced default, not used in PCaR): {meanDropPct}% mean / {p95DropPct}% P95
+            </p>
             <p className="mt-1 text-xs text-[#a5a5a5]">
-              95% PCaR · <strong className="text-[#f7f7f7]">{selectedOEM.name}</strong>
+              OEM PCaR · <strong className="text-[#f7f7f7]">{selectedOEM.name}</strong>
             </p>
           </div>
         </div>
@@ -889,9 +930,18 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
                       meanDropPct: meanDropPct,
                       p95DropPct: p95DropPct,
                       p95PCaRCr: currentP95PCaR,
-                      directiveTitle: 'Qualify Dual Source',
-                      directiveDescription: 'Reduce single-origin dependency for critical semiconductor inputs.',
-                      recommendedAction: 'Qualify domestic secondary supplier & spot buffer allocation',
+                      directiveTitle:
+                        activeAnalysis?.simulation?.event_verification_status === 'POTENTIAL'
+                          ? 'Preparedness & Supplier Assessment'
+                          : 'Monitor & Verify (Human Review Required)',
+                      directiveDescription:
+                        'Offline fallback: verify source corroboration and OEM procurement/BOM evidence before operational action.',
+                      recommendedAction:
+                        activeAnalysis?.simulation?.event_verification_status === 'POTENTIAL'
+                          ? 'Preparedness & Supplier Assessment'
+                          : 'Monitor & Verify (Human Review Required)',
+                      eventVerificationStatus: activeAnalysis?.simulation?.event_verification_status || 'UNVERIFIED',
+                      role: appMode === 'analyst' ? 'analyst' : 'officer',
                     });
                     generatedUrl = URL.createObjectURL(blob);
                   }
@@ -1075,7 +1125,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
         </div>
 
         {/* KPI 5 */}
-        <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-4 flex flex-col justify-between col-span-2 md:col-span-1">
+        <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-4 flex flex-col justify-between min-h-[112px] col-span-2 md:col-span-1">
           <div className="flex items-center justify-between text-[11px] font-semibold text-[#666666] uppercase">
             <span>Mean Loss</span>
             <span className="h-1.5 w-1.5 rounded-full bg-[#f5a623]" />
@@ -1083,7 +1133,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           <div className="mt-2 text-lg sm:text-xl font-bold text-[#f7f7f7] font-mono">
             {formatCurrencyValue(currentMeanLoss, 'INR')}
           </div>
-          <p className="text-[10px] text-[#a5a5a5] mt-1">Frontend estimate: allocated baseline × mean drop × 1.25</p>
+          <p className="text-[10px] text-[#a5a5a5] mt-1">
+            Portfolio quick-estimate basis (MC mean {portfolioMC.meanDropPct}%): exposed spend × mean drop × {SPOT_PREMIUM_MEAN} (mean of Uniform[1.3, 2.8])
+          </p>
+          <p className="text-[10px] font-mono text-[#94a3b8] mt-0.5">
+            Incident drop rates (unsourced default, not used in PCaR): {meanDropPct}% mean / {p95DropPct}% P95
+          </p>
           <div className="mt-1 flex items-center justify-between">
             <span className="text-[11px] text-[#a5a5a5]">Expected Baseline Draw</span>
             {(!hasAnalyzed || activeAnalysis?.isOffline) && (
@@ -1103,8 +1158,8 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             incidentText={incidentText}
             activeVector={activeVector}
             activeAnalysis={activeAnalysis}
-            p95DropPct={p95DropPct}
-            meanDropPct={meanDropPct}
+            p95DropPct={portfolioMC.p95DropPct}
+            meanDropPct={portfolioMC.meanDropPct}
             currentP95PCaR={currentP95PCaR}
             onSelectEvent={(headline, vector) => {
               setIncidentText(headline);

@@ -1,0 +1,52 @@
+{
+  "source_file": "tradestat_eidb_china_hs8541_2021_2026.xlsx",
+  "sheet_name": "eidb-commoditiyx-countrieswise-import",
+  "hs_code": "8541",
+  "hs_description": "SEMCOND DVS[SCD]( DIOD,TRNSTR,TRNSDCER); P SENST [SCD],P VOLT IF WITH MDL/ OF PNEL, LED,IF WITH LED;MTD PIEZO-ELEC CRYTL",
+  "country_original": "CHINA P RP",
+  "report_date": "09 Dec 2026",
+  "currency": "INR",
+  "unit": "Crore",
+  "years": [
+    "2021 - 2022",
+    "2022 - 2023",
+    "2023 - 2024",
+    "2024 - 2025",
+    "2025 - 2026"
+  ],
+  "china_values": [
+    49840.21,
+    15428.15,
+    36767.22,
+    30747.13,
+    26566.02
+  ],
+  "china_growth_pct": [
+    null,
+    -69.04,
+    138.31,
+    -16.37,
+    -13.6
+  ],
+  "india_commodity_total": [
+    59521.26,
+    30553.72,
+    66034.64,
+    48017.62,
+    54543.0
+  ],
+  "china_share_pct": [
+    83.74,
+    50.5,
+    55.68,
+    64.03,
+    48.71
+  ],
+  "china_all_commodities_total": [
+    705123.13,
+    790931.63,
+    842325.28,
+    959665.71,
+    1164766.65
+  ]
+}

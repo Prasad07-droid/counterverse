@@ -1,6 +1,6 @@
 // Core Types for Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing Enterprise Dashboard
 
-export type NavView = 'war-room' | 'financial-exposure' | 'governance';
+export type NavView = 'war-room' | 'financial-exposure' | 'governance' | 'tradestat';
 
 export type OEMKey = 'maruti' | 'hyundai' | 'tata' | 'mahindra' | 'macro';
 
@@ -11,7 +11,9 @@ export interface OEMProfile {
   marketSharePct: number;    // e.g. 41.7
   dependencyRatio: number;   // e.g. 0.38
   dependencyRatioPct: number;// e.g. 38
-  allocatedBaselineCr: number;// e.g. 21204
+  allocatedBaselineCr: number | null; // null when OEM-specific procurement allocation is UNAVAILABLE
+  scenarioBaselineCr?: number; // unverified scenario-only reference (never verified procurement)
+  allocationStatus?: string;
   description: string;
 }
 

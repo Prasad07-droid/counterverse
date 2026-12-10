@@ -85,6 +85,28 @@ if _HAS_PYDANTIC_SETTINGS:
             default="2022",
             description="Active Comtrade data vintage year (2022_audited | 2023_preliminary | custom)"
         )
+        auto_sector_share: float = Field(
+            default=0.16,
+            ge=0.01,
+            le=1.0,
+            description="Automotive share of India semiconductor demand (EY-IESA Semicon India 2.0: 16%)"
+        )
+        auto_sector_share_low: float = Field(
+            default=0.10,
+            ge=0.01,
+            le=1.0,
+            description="Lower bound for automotive semiconductor share sensitivity analysis"
+        )
+        auto_sector_share_high: float = Field(
+            default=0.25,
+            ge=0.01,
+            le=1.0,
+            description="Upper bound for automotive semiconductor share sensitivity analysis"
+        )
+        auto_sector_share_source: str = Field(
+            default="EY-IESA, 'Semicon India 2.0: From capacity creation to ecosystem leadership' (Automotive = 16% of India semiconductor demand); sensitivity bounds 10%-25%",
+            description="Primary citation for automotive semiconductor sector share"
+        )
 
         # ── Monte Carlo Defaults ──
         mc_n_samples: int = Field(default=10000, ge=100, le=1000000)
@@ -153,6 +175,13 @@ else:
             self.hs8542_baseline_crore = float(os.environ.get("COUNTERVERSE_HS8542_BASELINE_CRORE", "133814.34"))
             self.hs8112_baseline_crore = float(os.environ.get("COUNTERVERSE_HS8112_BASELINE_CRORE", "552.84"))
             self.comtrade_data_vintage = os.environ.get("COUNTERVERSE_COMTRADE_DATA_VINTAGE", "2022")
+            self.auto_sector_share = float(os.environ.get("COUNTERVERSE_AUTO_SECTOR_SHARE", "0.16"))
+            self.auto_sector_share_low = float(os.environ.get("COUNTERVERSE_AUTO_SECTOR_SHARE_LOW", "0.10"))
+            self.auto_sector_share_high = float(os.environ.get("COUNTERVERSE_AUTO_SECTOR_SHARE_HIGH", "0.25"))
+            self.auto_sector_share_source = (
+                "EY-IESA, 'Semicon India 2.0: From capacity creation to ecosystem leadership' "
+                "(Automotive = 16% of India semiconductor demand); sensitivity bounds 10%-25%"
+            )
 
             self.mc_n_samples = int(os.environ.get("COUNTERVERSE_MC_N_SAMPLES", "10000"))
             self.mc_random_seed = int(os.environ.get("COUNTERVERSE_MC_RANDOM_SEED", "42"))

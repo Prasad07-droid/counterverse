@@ -222,8 +222,12 @@ class TestSLMExtractor(unittest.TestCase):
         }
         mc_res = run_monte_carlo(test_probs, n_samples=5000, random_seed=42)
 
-        # Baseline macro PCaR
-        macro_pcar = calculate_pcar(mc_res, company_name="Entire Indian Automotive Industry")
+        # Baseline macro PCaR (explicit SCENARIO mode)
+        macro_pcar = calculate_pcar(
+            mc_res,
+            company_name="Entire Indian Automotive Industry",
+            calculation_mode="SCENARIO",
+        )
         self.assertEqual(macro_pcar["company_name"], "Entire Indian Automotive Industry")
         self.assertEqual(macro_pcar["market_share_pct"], 100.0)
         self.assertGreater(macro_pcar["mean_loss_crore"], 0)

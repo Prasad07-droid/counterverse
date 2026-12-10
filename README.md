@@ -1,7 +1,7 @@
-# Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing — Causal AI Supply Chain Disruption Simulator
+# Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions
 
-> **Scenario-based causal simulation** for Indian automotive semiconductor supply chains.  
-> Headline intelligence → graph-grounded entity verification → deterministic risk scoring → Monte Carlo → Procurement Cost at Risk (PCaR).
+> **Scenario-based causal risk assessment** for Indian automotive semiconductor supply chains.  
+> Headline intelligence → graph-grounded entity verification → deterministic risk scoring → conditional Monte Carlo scenario simulation → Procurement Cost at Risk (PCaR) → mitigation evaluation.
 
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://python.org)
 [![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B?logo=streamlit)](https://streamlit.io)
@@ -12,7 +12,7 @@
 
 ## What It Does
 
-Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing transforms unstructured news headlines into **quantified financial supply chain risk estimates** for the Indian automotive semiconductor corridor:
+Causal AI Estimating Procurement Cost at Risk in Automotive Supply Chain Disruptions transforms unstructured news headlines into **quantified conditional financial risk estimates** for the Indian automotive semiconductor corridor:
 
 **Gallium/Germanium (HS 8112) → Semiconductor ICs (HS 8542) → Automotive ECU Assembly → Indian OEM Vehicle Production**
 
@@ -240,6 +240,18 @@ See interactive OpenAPI docs at `http://localhost:8000/docs` after launching the
 - HS 8112 is a broad tariff basket covering several metals besides gallium and germanium; its aggregate value is used only as an upstream proxy.
 - Mainstream automotive MCUs are silicon-based. Gallium/germanium relevance is modeled as a stress-test pathway through compound semiconductors such as GaN, GaAs, and SiGe—not as a claim that conventional silicon MCUs are made from gallium or germanium.
 - This system does **not** predict future IIP or access proprietary OEM financials.
+
+---
+
+## Evaluator Enhancements Status
+
+- **ALREADY IMPLEMENTED:** Core Pipeline Modules A–E (RSS/GDELT ingestion, Qwen2.5-0.5B SLM + deterministic parser, NetworkX grounding graph hash `31f67108669b9208`, 5-factor risk scoring, 10,000-draw seed-42 Monte Carlo, PCaR), Module F operational inventory simulation (`src/module_f_ops_sim.py`), Custom BOM upload, JWT/RBAC, and PDF reporting (`src/module_i_report.py`).
+- **NEWLY IMPLEMENTED:**
+  1. **Disruption Duration Impact Analysis** (`POST /api/v1/duration-impact`, `analyze_duration_impact()` in `src/module_f_ops_sim.py`, interactive `7/14/30/60/90`-day chart & CSV/JSON export in `FinancialExposureView.tsx`) reusing Module F inventory conservation without altering core Portfolio PCaR.
+  2. **Temporal Context & News Freshness** (`classify_news_freshness()` in `src/news_verification.py` with configurable threshold defaulting to `7` days: `Fresh Signal` 0–7d, `Aging Signal` 8–30d, `Historical Signal` >30d, `Unverified Date` when missing/invalid/future) + Temporal Context panel and PDF temporal metadata.
+  3. **Data Limitations & Transparency** section (10-point disclosure) and **Realistic Future Improvements** in `GovernanceView.tsx`.
+- **PROPOSED / FUTURE WORK:** Live UN Comtrade API refresh, multi-tier Neo4j supplier graph, real-time OEM ERP/MES inventory feeds, and empirical spot-premium calibration.
+- **TRADESTAT Official Indian Import Intelligence (`src/tradestat_service.py`):** Separate China-focused official Indian trade layer covering HS 8542, HS 8541, and broad HS 8112 across FY 2021–22 to FY 2025–26 (`data/tradestat/`), authenticated via `/api/v1/tradestat/*` and rendered in `04 — TRADESTAT Intelligence` and PDF reports without altering UN Comtrade or PCaR baselines.
 
 ---
 

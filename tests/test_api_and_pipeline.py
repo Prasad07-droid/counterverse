@@ -393,14 +393,31 @@ class TestFastAPI:
         assert data["mc_stats"]["n_samples"] == 500
 
     def test_calculate_pcar(self):
+        # Default request without SCENARIO mode -> UNAVAILABLE (no invalid market-share allocation)
+        resp_default = self.client.post("/api/v1/calculate-pcar", json={
+            "company": "Maruti Suzuki",
+            "risk_score": 0.7,
+            "mc_samples": 500,
+        })
+        assert resp_default.status_code == 200
+        d_def = resp_default.json()
+        assert d_def["pcar_mode"] == "UNAVAILABLE"
+        assert d_def["allocation_status"] == "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+        assert d_def["national_import_label"] == "INDIA_WIDE_IMPORT_EXPOSURE"
+        assert d_def["pcar_95_crore"] is None
+
+        # Explicit SCENARIO mode
         resp = self.client.post("/api/v1/calculate-pcar", json={
             "company": "Tata Motors",
             "risk_score": 0.7,
             "mc_samples": 500,
+            "calculation_mode": "SCENARIO",
         })
         assert resp.status_code == 200
         data = resp.json()
         assert data["company_name"] == "Tata Motors"
+        assert data["pcar_mode"] == "SCENARIO"
+        assert data["scenario_label"] == "SCENARIO — NOT VERIFIED PROCUREMENT"
         assert data["pcar_95_crore"] > 0
         assert data["extra_procurement_cost_mean_crore"] > 0
         assert data["lost_output_value_mean_crore"] is None
@@ -412,6 +429,7 @@ class TestFastAPI:
             "risk_score": 0.7,
             "mc_samples": 500,
             "baseline_output_value_crore": 500000.0,
+            "calculation_mode": "SCENARIO",
         })
         assert resp.status_code == 200
         data = resp.json()
@@ -486,8 +504,16 @@ class TestPipelineRegression:
         assert mc["n_samples"] == 5000
         assert mc["mean_drop"] > 0
 
-        # Step 5: PCaR
-        macro_pcar = calculate_pcar(mc, company_name="Entire Indian Automotive Industry")
+        # Step 5: PCaR (explicit SCENARIO mode for regression comparison; default is UNAVAILABLE)
+        default_pcar = calculate_pcar(mc, company_name="Maruti Suzuki")
+        assert default_pcar["pcar_mode"] == "UNAVAILABLE"
+        assert default_pcar["pcar_95_crore"] is None
+
+        macro_pcar = calculate_pcar(
+            mc,
+            company_name="Entire Indian Automotive Industry",
+            calculation_mode="SCENARIO",
+        )
         assert macro_pcar["pcar_95_crore"] > 0
 
         company_pcar = calculate_pcar_by_company("Maruti Suzuki", macro_pcar)

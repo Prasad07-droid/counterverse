@@ -1,0 +1,22 @@
+{
+  "source_file": "tradestat_commodity_hs8112_2023_2025.xlsx",
+  "sheet_name": "Sheet1",
+  "hs_code": "8112",
+  "hs_description": "Be, Cr, Hf, Re, TI, Cd, Ge, V, Ga, In AND Nb (Nb)ARTICLES OF THESE ...",
+  "records": [
+    {
+      "year": "2023 - 2024",
+      "value_cr": 631.71,
+      "share_pct": 0.0113,
+      "india_total_cr": 5581018.95,
+      "growth_pct": null
+    },
+    {
+      "year": "2024 - 2025",
+      "value_cr": 650.11,
+      "share_pct": 0.0107,
+      "india_total_cr": 6098209.88,
+      "growth_pct": 2.91
+    }
+  ]
+}

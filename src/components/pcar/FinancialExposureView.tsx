@@ -16,19 +16,30 @@ import {
 import { OEMKey, OEMProfile, Currency, ParsedBOM, CustomBOMApiResponse } from '../../types';
 import { OEM_PROFILES, CURRENCY_CONFIGS, MACRO_BASELINE_CRORE } from '../../data/mockData';
 import { simulateMonteCarlo, formatCurrencyValue, formatPercentage } from '../../utils/formatters';
+import {
+  AUTO_SECTOR_SHARE,
+  computePcarChain,
+  computeSafePcarState,
+  effectiveCurtailment,
+  NATIONAL_IMPORT_LABEL,
+  SCENARIO_WARNING_LABEL,
+  SPOT_PREMIUM_MEAN,
+} from '../../utils/pcarMath';
 import { parseBomFileContent, CustomBOMComponentInput } from '../../utils/bomParser';
-import { postCalculatePcar, postCalculateCustomBom } from '../../api/client';
+import { postCalculatePcar, postCalculateCustomBom, postDurationImpact } from '../../api/client';
 
 interface FinancialExposureViewProps {
   selectedOEM: OEMProfile;
   onSelectOEM: (key: OEMKey) => void;
   simulationSeed: number;
+  latestAnalysisResult?: any;
 }
 
 export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
   selectedOEM,
   onSelectOEM,
   simulationSeed,
+  latestAnalysisResult,
 }) => {
   // Scenario Controls
   const [curtailmentPct, setCurtailmentPct] = useState<number>(35);
@@ -38,6 +49,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
   const [sampleSize, setSampleSize] = useState<number>(10000);
   const [activeSeed, setActiveSeed] = useState<number>(simulationSeed);
   const [currency, setCurrency] = useState<Currency>('INR');
+  const [scenarioModeEnabled, setScenarioModeEnabled] = useState<boolean>(false);
 
   // Backend PCaR Comparison State
   const [backendPcar, setBackendPcar] = useState<any | null>(null);
@@ -53,7 +65,8 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
         risk_score: 0.65,
         mc_samples: sampleSize,
         risk_state: 'unconfirmed_standalone_scenario',
-      });
+        calculation_mode: scenarioModeEnabled ? 'SCENARIO' : 'UNAVAILABLE',
+      } as any);
       if (res) {
         setBackendPcar(res);
       } else {
@@ -72,6 +85,13 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
   const [bomBackendResult, setBomBackendResult] = useState<CustomBOMApiResponse | null>(null);
   const [isSubmittingBom, setIsSubmittingBom] = useState<boolean>(false);
   const [bomError, setBomError] = useState<string | null>(null);
+
+  // Disruption Duration Impact & Temporal Context State
+  const [selectedDurationDays, setSelectedDurationDays] = useState<number>(30);
+  const [freshnessThresholdDays, setFreshnessThresholdDays] = useState<number>(7);
+  const [durationBackendData, setDurationBackendData] = useState<any | null>(null);
+  const [isLoadingDuration, setIsLoadingDuration] = useState<boolean>(false);
+  const [durationError, setDurationError] = useState<string | null>(null);
 
   // Compute Monte Carlo dynamically
   const simulationResult = useMemo(() => {
@@ -156,22 +176,250 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
     await submitCustomBomToBackend(parsed.components);
   };
 
-  // Waterfall steps
-  const waterfallSteps = useMemo(() => {
-    const baseline = MACRO_BASELINE_CRORE;
-    const shareAllocated = Math.round(baseline * selectedOEM.marketShare);
-    const dependencyScaled = Math.round(shareAllocated * (dependencyPct / 100));
-    const meanDropVal = Math.round(dependencyScaled * (simulationResult.meanDropPct / 100));
-    const finalPCaR = simulationResult.pcarCrores;
-
-    return [
-      { label: 'Audited Macro Baseline', value: baseline, type: 'base' },
-      { label: `Market Share (${selectedOEM.marketSharePct}%)`, value: shareAllocated, type: 'scale' },
-      { label: `Dependency Ratio (${dependencyPct}%)`, value: dependencyScaled, type: 'scale' },
-      { label: `Assembly Drop (${simulationResult.meanDropPct}%)`, value: -meanDropVal, type: 'erosion' },
-      { label: 'Final 95% PCaR Exposure', value: finalPCaR, type: 'total' },
-    ];
+  const pcarChain = useMemo(() => {
+    return computePcarChain({
+      macroBaseline: MACRO_BASELINE_CRORE,
+      share: selectedOEM.marketShare,
+      dependency: dependencyPct / 100,
+      meanDrop: simulationResult.meanDropPct / 100,
+      p95Drop: simulationResult.p95DropPct / 100,
+      premium: SPOT_PREMIUM_MEAN,
+    });
   }, [selectedOEM, dependencyPct, simulationResult]);
+
+  const safePcarState = useMemo(() => {
+    return computeSafePcarState({
+      mode: scenarioModeEnabled ? 'SCENARIO' : 'UNAVAILABLE',
+      oemId: selectedOEM.id,
+      macroBaseline: MACRO_BASELINE_CRORE,
+      share: selectedOEM.marketShare,
+      dependency: dependencyPct / 100,
+      meanDrop: simulationResult.meanDropPct / 100,
+      p95Drop: simulationResult.p95DropPct / 100,
+      premium: SPOT_PREMIUM_MEAN,
+    });
+  }, [scenarioModeEnabled, selectedOEM, dependencyPct, simulationResult]);
+
+  // Waterfall steps (1-indexed, shown only in explicit SCENARIO mode)
+  const waterfallSteps = useMemo(() => {
+    return [
+      { label: `${NATIONAL_IMPORT_LABEL} (HS 8542)`, value: MACRO_BASELINE_CRORE, type: 'base' },
+      { label: `× Auto Benchmark (${(AUTO_SECTOR_SHARE * 100).toFixed(0)}%) × Share (${selectedOEM.marketSharePct}%)`, value: pcarChain.allocated, type: 'scale' },
+      { label: `× Import Dependency (${dependencyPct}%)`, value: pcarChain.exposedSpend, type: 'scale' },
+      { label: `× Mean Drop (${simulationResult.meanDropPct}%) — Exp. Vol Loss`, value: pcarChain.expVolLoss, type: 'erosion' },
+      { label: `× Spot-Premium Uplift (×${SPOT_PREMIUM_MEAN}, mean of Uniform[1.3,2.8])`, value: pcarChain.expectedCost, type: 'scale' },
+      { label: `P95 Path (${simulationResult.p95DropPct}% × ${SPOT_PREMIUM_MEAN}) = Scenario 95% PCaR`, value: pcarChain.pcar95, type: 'total' },
+    ];
+  }, [selectedOEM, dependencyPct, simulationResult, pcarChain]);
+
+  // Local deterministic 7/14/30/60/90-day inventory-buffered duration scenarios (matches Module F logic)
+  const localDurationScenarios = useMemo(() => {
+    const durations = [7, 14, 30, 60, 90];
+    const horizon = 90;
+    const openingInv = 2400;
+    const dailyDemand = 400;
+    const baselineSupply = 400;
+    const reductionFrac = curtailmentPct / 100;
+    const altCap = Math.round((substitutionPct / 100) * dailyDemand);
+    const altLead = 5;
+    const unitCostInr = 1850;
+    const totalHorizonDemand = dailyDemand * horizon;
+    let base7d: number | null = null;
+
+    return durations.map((dur) => {
+      let invUnmit = openingInv;
+      let invMit = openingInv;
+      let unmetUnmit = 0;
+      let unmetMit = 0;
+      let firstStockoutUnmit: number | null = null;
+      let firstStockoutMit: number | null = null;
+      let bufferConsumed = 0;
+
+      for (let t = 1; t <= horizon; t++) {
+        const regularSupply = t <= dur ? baselineSupply * (1 - reductionFrac) : baselineSupply;
+        const availUnmit = invUnmit + regularSupply;
+        const consumedUnmit = Math.min(availUnmit, dailyDemand);
+        const dayUnmetUnmit = dailyDemand - consumedUnmit;
+        invUnmit = availUnmit - consumedUnmit;
+        unmetUnmit += dayUnmetUnmit;
+        if (dayUnmetUnmit > 0 && firstStockoutUnmit === null) firstStockoutUnmit = t;
+        if (t === dur) bufferConsumed = Math.max(0, openingInv - invUnmit);
+
+        const altArrival = t <= dur && t > altLead ? altCap : 0;
+        const availMit = invMit + regularSupply + altArrival;
+        const consumedMit = Math.min(availMit, dailyDemand);
+        const dayUnmetMit = dailyDemand - consumedMit;
+        invMit = availMit - consumedMit;
+        unmetMit += dayUnmetMit;
+        if (dayUnmetMit > 0 && firstStockoutMit === null) firstStockoutMit = t;
+      }
+
+      const ratioUnmit = totalHorizonDemand > 0 ? unmetUnmit / totalHorizonDemand : 0;
+      const ratioMit = totalHorizonDemand > 0 ? unmetMit / totalHorizonDemand : 0;
+      const estExposure = Number((pcarChain.exposedSpend * ratioUnmit * SPOT_PREMIUM_MEAN).toFixed(2));
+      const mitExposure = Number((pcarChain.exposedSpend * ratioMit * SPOT_PREMIUM_MEAN).toFixed(2));
+      if (base7d === null) base7d = estExposure;
+
+      return {
+        duration_days: dur,
+        evaluation_horizon_days: horizon,
+        estimated_procurement_exposure_crore: estExposure,
+        mitigated_procurement_exposure_crore: mitExposure,
+        incremental_exposure_vs_baseline_duration_crore: Number(Math.max(0, estExposure - base7d).toFixed(2)),
+        mitigation_savings_crore: Number(Math.max(0, estExposure - mitExposure).toFixed(2)),
+        production_curtailment_pct: Number((ratioUnmit * 100).toFixed(2)),
+        mitigated_curtailment_pct: Number((ratioMit * 100).toFixed(2)),
+        inventory_buffer_consumed_units: Number(bufferConsumed.toFixed(0)),
+        first_stockout_day: firstStockoutUnmit,
+        mitigated_first_stockout_day: firstStockoutMit,
+        unmitigated_unmet_units: Number(unmetUnmit.toFixed(0)),
+        mitigated_unmet_units: Number(unmetMit.toFixed(0)),
+        alternative_sourcing_units_recovered: Number(Math.max(0, unmetUnmit - unmetMit).toFixed(0)),
+        alternative_sourcing_recovery_pct: unmetUnmit > 0 ? Number((((unmetUnmit - unmetMit) / unmetUnmit) * 100).toFixed(1)) : 0,
+        component_value_exposed_unmitigated_crore: Number(((unmetUnmit * unitCostInr) / 1e7).toFixed(2)),
+        component_value_exposed_mitigated_crore: Number(((unmetMit * unitCostInr) / 1e7).toFixed(2)),
+        portfolio_pcar_95_crore: Number(pcarChain.pcar95.toFixed(2)),
+      };
+    });
+  }, [curtailmentPct, substitutionPct, pcarChain]);
+
+  const activeDurationScenarios =
+    durationBackendData && Array.isArray(durationBackendData.scenarios)
+      ? durationBackendData.scenarios
+      : localDurationScenarios;
+
+  const selectedDurationRow =
+    activeDurationScenarios.find((s: any) => s.duration_days === selectedDurationDays) ||
+    activeDurationScenarios[2] ||
+    activeDurationScenarios[0];
+
+  const handleRunBackendDuration = async () => {
+    setIsLoadingDuration(true);
+    setDurationError(null);
+    const res = await postDurationImpact({
+      target_oem: selectedOEM.name,
+      durations: [7, 14, 30, 60, 90],
+      evaluation_horizon_days: 90,
+      supply_reduction_pct: curtailmentPct,
+      risk_score: 0.65,
+      opening_inventory_units: 2400,
+      daily_demand_units: 400,
+      baseline_daily_supply_units: 400,
+      affected_supply_share: 1.0,
+      unit_cost_inr: 1850,
+      unit_cost_verified: true,
+      alternative_spare_daily_capacity_units: Math.round((substitutionPct / 100) * 400),
+      alternative_lead_time_days: 5,
+      assumptions_mode: 'illustrative_corridor_default',
+      mc_samples: sampleSize,
+      random_seed: simulationSeed,
+    });
+    setIsLoadingDuration(false);
+    if (res.ok) {
+      setDurationBackendData(res.data);
+    } else {
+      setDurationError(res.error || 'Failed to compute backend duration impact');
+    }
+  };
+
+  // Temporal Context Metadata (strictly actual timestamps, never fabricated)
+  const temporalMeta = useMemo(() => {
+    const rawPubAt: string | null =
+      latestAnalysisResult?.article_context?.published_at ||
+      latestAnalysisResult?.signal?.claim_grounding?.source_metadata?.published_at ||
+      null;
+    const detectedAt: string | null = latestAnalysisResult?.timestamp || null;
+    const nowUtc = new Date();
+    const asOfDate = nowUtc.toISOString().slice(0, 10);
+
+    let ageDays: number | null = null;
+    let freshnessLabel = 'Unverified Date';
+    let isHistorical: boolean | null = null;
+    if (rawPubAt) {
+      const parsed = Date.parse(rawPubAt);
+      if (!Number.isNaN(parsed) && parsed <= nowUtc.getTime() + 300000) {
+        ageDays = Math.max(0, Math.floor((nowUtc.getTime() - parsed) / 86400000));
+        if (ageDays <= freshnessThresholdDays) {
+          freshnessLabel = 'Fresh Signal';
+          isHistorical = false;
+        } else if (ageDays <= 30) {
+          freshnessLabel = 'Aging Signal';
+          isHistorical = false;
+        } else {
+          freshnessLabel = 'Historical Signal';
+          isHistorical = true;
+        }
+      }
+    }
+
+    return {
+      publicationDate: rawPubAt || 'Unavailable (no live article selected)',
+      detectionDate: detectedAt || 'Unavailable (awaiting analysis)',
+      asOfDate,
+      tradeVintage: 'UN Comtrade 2022 Full Year (HS 8542: ₹133,814.34 Cr | HS 8112: ₹552.84 Cr | USD/INR 83.0)',
+      backtestPeriod: 'SIAM Sep 2021 PV Drop (-37.46% YoY) | SIAM FY2023-24 Market Shares',
+      forecastStartDate: asOfDate,
+      forecastHorizon: '90 Days',
+      ageDays,
+      freshnessLabel,
+      isHistorical,
+    };
+  }, [latestAnalysisResult, freshnessThresholdDays]);
+
+  const handleExportDurationCsv = () => {
+    const headers = [
+      'duration_days',
+      'estimated_procurement_exposure_crore',
+      'mitigated_procurement_exposure_crore',
+      'incremental_exposure_vs_7d_crore',
+      'production_curtailment_pct',
+      'inventory_buffer_consumed_units',
+      'alternative_sourcing_units_recovered',
+      'component_value_exposed_unmitigated_crore',
+      'portfolio_pcar_95_crore',
+      'scenario_date_utc',
+      'data_vintage',
+    ];
+    const rows = activeDurationScenarios.map((r: any) =>
+      [
+        r.duration_days,
+        r.estimated_procurement_exposure_crore,
+        r.mitigated_procurement_exposure_crore,
+        r.incremental_exposure_vs_baseline_duration_crore,
+        r.production_curtailment_pct,
+        r.inventory_buffer_consumed_units,
+        r.alternative_sourcing_units_recovered,
+        r.component_value_exposed_unmitigated_crore ?? '',
+        r.portfolio_pcar_95_crore,
+        temporalMeta.asOfDate,
+        'UN Comtrade 2022',
+      ].join(',')
+    );
+    const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `duration_impact_${selectedOEM.id}_${temporalMeta.asOfDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportDurationJson = () => {
+    const payload = {
+      target_oem: selectedOEM.name,
+      selected_duration_days: selectedDurationDays,
+      forecast_label: 'Scenario-Based Financial Forecast — Not a Guaranteed Prediction.',
+      temporal_metadata: temporalMeta,
+      scenarios: activeDurationScenarios,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `duration_impact_${selectedOEM.id}_${temporalMeta.asOfDate}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
@@ -186,15 +434,36 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
           </div>
           <p className="mt-1 text-xs text-[#a5a5a5]">
             Target OEM:{' '}
-            <strong className="text-[#f7f7f7]">{selectedOEM.name}</strong> · Scaled baseline:{' '}
-            <span className="font-mono text-[#00c8ff]">
-              {formatCurrencyValue(selectedOEM.allocatedBaselineCr, currency)}
+            <strong className="text-[#f7f7f7]">{selectedOEM.name}</strong> · OEM Procurement Baseline:{' '}
+            {scenarioModeEnabled ? (
+              <span className="font-mono text-[#f5a623]">
+                {formatCurrencyValue(safePcarState.exposedSpend, currency)} ({SCENARIO_WARNING_LABEL})
+              </span>
+            ) : (
+              <span className="font-mono text-[#f5a623]">
+                UNAVAILABLE — procurement/BOM evidence required
+              </span>
+            )}
+            {' · '}
+            <span className="text-[#94a3b8]">
+              India HS 8542 ({NATIONAL_IMPORT_LABEL}): {formatCurrencyValue(MACRO_BASELINE_CRORE, currency)}
             </span>
           </p>
         </div>
 
         {/* Currency Selector & Recalculate */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setScenarioModeEnabled((prev) => !prev)}
+            className={`rounded-md border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+              scenarioModeEnabled
+                ? 'border-[#f5a623] bg-[#f5a623]/20 text-[#f5a623]'
+                : 'border-[#333333] bg-[#121212] text-[#a5a5a5] hover:text-white'
+            }`}
+          >
+            {scenarioModeEnabled ? 'Scenario Mode: ON (Unverified)' : 'Enable Unverified Scenario Mode'}
+          </button>
           <div className="flex items-center rounded border border-[#222222] bg-[#0c0c0c] p-0.5 text-xs font-mono">
             {(['INR', 'USD', 'EUR'] as Currency[]).map((cur) => (
               <button
@@ -270,13 +539,17 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
                 <div>
                   <span className="text-[10px] text-[#666666] block">95% PCaR:</span>
                   <span className="text-base font-bold text-[#f5a623]">
-                    {formatCurrencyValue(simulationResult.pcarCrores, currency)}
+                    {scenarioModeEnabled
+                      ? formatCurrencyValue(simulationResult.pcarCrores, currency)
+                      : 'UNAVAILABLE'}
                   </span>
                 </div>
                 <div>
                   <span className="text-[10px] text-[#666666] block">Mean Loss:</span>
                   <span className="text-base font-bold text-[#f7f7f7]">
-                    {formatCurrencyValue(simulationResult.meanLossCrores, currency)}
+                    {scenarioModeEnabled
+                      ? formatCurrencyValue(simulationResult.meanLossCrores, currency)
+                      : 'UNAVAILABLE'}
                   </span>
                 </div>
               </div>
@@ -317,7 +590,10 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
               </div>
               <div className="text-[10px] text-[#a5a5a5] pt-1 flex flex-col gap-0.5">
                 <span>
-                  Provenance: <strong className="text-[#00df8f]">{backendPcar.data_provenance?.source || 'UN Comtrade (HS 8542)'}</strong> · Baseline ₹{backendPcar.effective_base_crore} Cr
+                  Mode: <strong className="text-[#00df8f]">{backendPcar.pcar_mode || 'UNAVAILABLE'}</strong> · Status: {backendPcar.allocation_status || 'MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE'}
+                </span>
+                <span>
+                  Provenance: <strong className="text-[#00df8f]">{backendPcar.data_provenance?.source || 'UN Comtrade (HS 8542)'}</strong> ({backendPcar.national_import_label || NATIONAL_IMPORT_LABEL}) · OEM Base: {backendPcar.effective_base_crore != null ? `₹${backendPcar.effective_base_crore} Cr` : 'UNAVAILABLE'}
                 </span>
                 <span>
                   Share: {backendPcar.market_share_pct}% · Dependency: {backendPcar.dependency_ratio_pct}% · Samples: {sampleSize.toLocaleString()}
@@ -465,12 +741,20 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
 
         {/* Monte Carlo Histogram (7 cols) */}
         <div className="lg:col-span-7 rounded-lg border border-[#222222] bg-[#070707] p-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between border-b border-[#1a1a1a] pb-3">
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-[#00df8f]" />
-              <h2 className="text-sm font-semibold text-[#f7f7f7]">
-                Monte Carlo Output Drop Distribution
-              </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a1a1a] pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-[#00df8f]" />
+                <h2 className="text-sm font-semibold text-[#f7f7f7]">
+                  Monte Carlo Output Drop Distribution
+                </h2>
+              </div>
+              <p className="mt-1 text-[11px] font-mono text-[#a5a5a5]">
+                Effective curtailment = curtailment × (1 − substitution) = {curtailmentPct}% × (1 − {substitutionPct}%) ={' '}
+                <strong className="text-[#00df8f]">
+                  {effectiveCurtailment(curtailmentPct, substitutionPct / 100).toFixed(1)}%
+                </strong>
+              </p>
             </div>
             <div className="flex items-center gap-3 text-xs font-mono">
               <span className="text-[#00df8f]">Mean: {simulationResult.meanDropPct}%</span>
@@ -519,7 +803,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
                       fontFamily="Geist Mono"
                       className="opacity-0 group-hover:opacity-100 transition-opacity font-bold"
                     >
-                      {bar.percentage.toFixed(1)}%
+                      {bar.displayPercentage.toFixed(1)}%
                     </text>
 
                     {/* X-axis label */}
@@ -542,33 +826,48 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
                 Assembly Production Drop (%)
               </text>
             </svg>
+            <p className="mt-2 text-[10px] text-[#94a3b8]">
+              Percentile Basis: Backend PCaR uses joint 10,000-draw simulated loss samples (Drop% × Base × U[1.3, 2.8], seed=42); frontend quick-estimate uses marginal P95 Drop × 2.05. P95/P99 are conditional scenario percentiles, not absolute worst-case bounds or future forecasts.
+            </p>
           </div>
 
           {/* Metric Summary Footnote */}
-          <div className="grid grid-cols-2 gap-3 border-t border-[#1a1a1a] pt-3 text-xs">
-            <div className="rounded bg-[#0c0c0c] p-2.5 border border-[#1f1f1f]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-[#1a1a1a] pt-3 text-xs">
+            <div className="rounded bg-[#0c0c0c] p-2.5 border border-[#1f1f1f] min-h-[82px]">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[#666666] block text-[11px]">95% Procurement Cost-at-Risk:</span>
                 <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1.5 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                  Local illustrative estimate
+                  {scenarioModeEnabled ? SCENARIO_WARNING_LABEL : 'UNAVAILABLE'}
                 </span>
               </div>
-              <span className="font-mono text-base font-bold text-[#00c8ff]">
-                {formatCurrencyValue(simulationResult.pcarCrores, currency)}
+              <span className="font-mono text-base font-bold text-[#00c8ff] block">
+                {scenarioModeEnabled
+                  ? formatCurrencyValue(safePcarState.pcar95, currency)
+                  : 'UNAVAILABLE — procurement/BOM evidence required'}
               </span>
-              <p className="text-[10px] text-[#a5a5a5] mt-1">Interactive slider-driven projection</p>
+              <p className="text-[10px] text-[#a5a5a5] mt-1">
+                {scenarioModeEnabled
+                  ? `Unverified scenario assumptions: 16% auto share × ${selectedOEM.marketSharePct}% share × ${dependencyPct}% dep × U[1.3, 2.8]`
+                  : `${selectedOEM.allocationStatus || 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE'}. Upload a Custom BOM below or enable Scenario Mode.`}
+              </p>
             </div>
-            <div className="rounded bg-[#0c0c0c] p-2.5 border border-[#1f1f1f]">
+            <div className="rounded bg-[#0c0c0c] p-2.5 border border-[#1f1f1f] min-h-[82px]">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[#666666] block text-[11px]">Expected Baseline Loss:</span>
                 <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1.5 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                  Local illustrative estimate
+                  {scenarioModeEnabled ? SCENARIO_WARNING_LABEL : 'UNAVAILABLE'}
                 </span>
               </div>
-              <span className="font-mono text-base font-bold text-[#f7f7f7]">
-                {formatCurrencyValue(simulationResult.meanLossCrores, currency)}
+              <span className="font-mono text-base font-bold text-[#f7f7f7] block">
+                {scenarioModeEnabled
+                  ? formatCurrencyValue(safePcarState.expectedCost, currency)
+                  : 'UNAVAILABLE — procurement/BOM evidence required'}
               </span>
-              <p className="text-[10px] text-[#a5a5a5] mt-1">Interactive slider-driven projection</p>
+              <p className="text-[10px] text-[#a5a5a5] mt-1">
+                {scenarioModeEnabled
+                  ? 'Conditional scenario estimate — not verified OEM procurement'
+                  : `National HS 8542 (${formatCurrencyValue(MACRO_BASELINE_CRORE, currency)}) = ${NATIONAL_IMPORT_LABEL}`}
+              </p>
             </div>
           </div>
         </div>
@@ -583,20 +882,25 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-[#1787ff]" />
             <h2 className="text-sm font-semibold text-[#f7f7f7]">
-              Financial Exposure Waterfall (PCaR Formulation)
+              Financial Exposure Waterfall ({scenarioModeEnabled ? SCENARIO_WARNING_LABEL : 'Gated — Procurement Evidence Required'})
             </h2>
           </div>
           <span className="text-xs text-[#a5a5a5] font-mono">
-            Demo Currency Conversion: INR 1.0 = USD 0.012 = EUR 0.011
+            {NATIONAL_IMPORT_LABEL}: {formatCurrencyValue(MACRO_BASELINE_CRORE, currency)}
           </span>
         </div>
 
-        {/* Waterfall Card Deck */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        {!scenarioModeEnabled ? (
+          <div className="rounded-md border border-[#f5a623]/40 bg-[#f5a623]/10 p-4 text-xs text-[#f5a623]">
+            <strong>{selectedOEM.allocationStatus || 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE'}:</strong> Top-down allocation of India-wide HS 8542 imports (₹1,33,814 Cr) using passenger-vehicle market share ({selectedOEM.marketSharePct}%) is disabled by default because it is not verified OEM procurement. Use <strong>Custom BOM</strong> below for BOM-verified PCaR or click <strong>Enable Unverified Scenario Mode</strong> above to explore conditional what-if assumptions.
+          </div>
+        ) : (
+        /* Waterfall Card Deck */
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           {waterfallSteps.map((step, idx) => (
             <div
               key={step.label}
-              className={`rounded-md border p-3 flex flex-col justify-between ${
+              className={`rounded-md border p-3 flex flex-col justify-between min-h-[96px] ${
                 step.type === 'total'
                   ? 'border-[#00c8ff]/40 bg-[#00c8ff]/10'
                   : step.type === 'erosion'
@@ -605,7 +909,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
               }`}
             >
               <div className="flex items-center justify-between text-[11px] font-semibold text-[#666666]">
-                <span>STEP 0{idx + 1}</span>
+                <span>STEP {idx + 1}</span>
                 {step.type === 'erosion' ? (
                   <ArrowDownRight className="h-3 w-3 text-[#ee0000]" />
                 ) : null}
@@ -627,6 +931,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
             </div>
           ))}
         </div>
+        )}
       </section>
 
       {/* Custom BOM Uploader */}
@@ -840,6 +1145,274 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
             )}
           </div>
         )}
+      </section>
+
+      {/* Disruption Duration Impact Analysis (7 / 14 / 30 / 60 / 90 Days) */}
+      <section
+        aria-label="Disruption Duration Impact Analysis"
+        className="rounded-lg border border-[#222222] bg-[#070707] p-5 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1a1a1a] pb-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-[#00c8ff]" />
+              <h2 className="text-sm font-semibold text-[#f7f7f7]">
+                Disruption Duration Impact Analysis (7 / 14 / 30 / 60 / 90 Days)
+              </h2>
+              <span className="rounded bg-[#f5a623]/15 border border-[#f5a623]/40 px-2 py-0.5 text-[9px] font-mono text-[#f5a623]">
+                {durationBackendData ? 'Backend Module F + PCaR API' : 'Local Module F Scenario Estimate'}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#a5a5a5] mt-1">
+              Scenario-Based Financial Forecast — Not a Guaranteed Prediction. Inventory depletion &amp; alternative sourcing via Module F; kept non-additive with annual Portfolio PCaR.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRunBackendDuration}
+              disabled={isLoadingDuration}
+              className="rounded border border-[#00c8ff]/40 bg-[#00c8ff]/10 px-3 py-1.5 text-xs font-semibold text-[#00c8ff] hover:bg-[#00c8ff]/20 transition cursor-pointer disabled:opacity-50"
+            >
+              {isLoadingDuration ? 'Computing...' : 'Compute via Backend API'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportDurationCsv}
+              className="rounded border border-[#2a2a2a] bg-[#0f0f0f] px-2.5 py-1.5 text-xs font-mono text-[#f7f7f7] hover:bg-[#1a1a1a] cursor-pointer"
+            >
+              Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportDurationJson}
+              className="rounded border border-[#2a2a2a] bg-[#0f0f0f] px-2.5 py-1.5 text-xs font-mono text-[#f7f7f7] hover:bg-[#1a1a1a] cursor-pointer"
+            >
+              Export JSON
+            </button>
+          </div>
+        </div>
+
+        {durationError && (
+          <div className="rounded border border-[#f5a623]/40 bg-[#f5a623]/10 px-3 py-2 text-xs text-[#f5a623]">
+            Backend duration call unavailable ({durationError}). Showing local deterministic Module F estimate.
+          </div>
+        )}
+
+        {/* Duration Selector Pills */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-[#a5a5a5] mr-1">Select Duration:</span>
+          {[7, 14, 30, 60, 90].map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setSelectedDurationDays(d)}
+              className={`rounded px-3 py-1.5 text-xs font-mono border transition cursor-pointer ${
+                selectedDurationDays === d
+                  ? 'border-[#00c8ff] bg-[#00c8ff]/15 text-[#00c8ff] font-bold'
+                  : 'border-[#222222] bg-[#0c0c0c] text-[#a5a5a5] hover:text-[#f7f7f7]'
+              }`}
+            >
+              {d} Days
+            </button>
+          ))}
+        </div>
+
+        {/* Interactive Line Chart + Breakdown */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-7 rounded border border-[#1a1a1a] bg-[#0b0b0b] p-4">
+            <div className="flex items-center justify-between text-[11px] text-[#a5a5a5] mb-2">
+              <span>X-Axis: Disruption Duration (Days) · Y-Axis: Estimated Exposure (₹ Crores)</span>
+              <span className="font-mono">
+                <span className="text-[#ee0000]">● Unmitigated</span> · <span className="text-[#00df8f]">● Mitigated</span>
+              </span>
+            </div>
+            {(() => {
+              const maxExp = Math.max(
+                100,
+                ...activeDurationScenarios.map((s: any) => s.estimated_procurement_exposure_crore || 0)
+              );
+              const ptsUnmit = activeDurationScenarios.map((s: any, idx: number) => {
+                const x = 65 + idx * 120;
+                const y = 165 - ((s.estimated_procurement_exposure_crore || 0) / maxExp) * 130;
+                return { x, y, s };
+              });
+              const ptsMit = activeDurationScenarios.map((s: any, idx: number) => {
+                const x = 65 + idx * 120;
+                const y = 165 - ((s.mitigated_procurement_exposure_crore || 0) / maxExp) * 130;
+                return { x, y, s };
+              });
+              return (
+                <svg viewBox="0 0 600 200" className="w-full h-52" role="img" aria-label="Disruption Duration Exposure Line Chart">
+                  <line x1="45" y1="165" x2="575" y2="165" stroke="#222222" strokeWidth="1" />
+                  <line x1="45" y1="25" x2="45" y2="165" stroke="#222222" strokeWidth="1" />
+                  <polyline
+                    fill="none"
+                    stroke="#ee0000"
+                    strokeWidth="2.5"
+                    points={ptsUnmit.map((p: any) => `${p.x},${p.y}`).join(' ')}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#00df8f"
+                    strokeWidth="2"
+                    strokeDasharray="4 3"
+                    points={ptsMit.map((p: any) => `${p.x},${p.y}`).join(' ')}
+                  />
+                  {ptsUnmit.map((p: any) => (
+                    <g key={p.s.duration_days} onClick={() => setSelectedDurationDays(p.s.duration_days)} className="cursor-pointer">
+                      <circle
+                        cx={p.x}
+                        cy={p.y}
+                        r={p.s.duration_days === selectedDurationDays ? 6 : 4}
+                        fill={p.s.duration_days === selectedDurationDays ? '#00c8ff' : '#ee0000'}
+                      />
+                      <text x={p.x} y={p.y - 10} textAnchor="middle" fill="#f7f7f7" fontSize="9" fontFamily="Geist Mono">
+                        ₹{Math.round(p.s.estimated_procurement_exposure_crore).toLocaleString('en-IN')}
+                      </text>
+                      <text x={p.x} y="185" textAnchor="middle" fill="#a5a5a5" fontSize="10" fontFamily="Geist Mono">
+                        {p.s.duration_days}d
+                      </text>
+                    </g>
+                  ))}
+                  {ptsMit.map((p: any) => (
+                    <circle key={`mit-${p.s.duration_days}`} cx={p.x} cy={p.y} r="3.5" fill="#00df8f" />
+                  ))}
+                </svg>
+              );
+            })()}
+          </div>
+
+          {selectedDurationRow && (
+            <div className="lg:col-span-5 rounded border border-[#1a1a1a] bg-[#0b0b0b] p-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between border-b border-[#1a1a1a] pb-2">
+                <strong className="text-[#00c8ff]">{selectedDurationRow.duration_days}-Day Scenario Breakdown</strong>
+                <span className="text-[10px] font-mono text-[#a5a5a5]">90d Evaluation Horizon</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 font-mono">
+                <div>
+                  <span className="text-[10px] text-[#666666] block font-sans">Est. Procurement Exposure</span>
+                  <strong className="text-[#ee0000]">
+                    {formatCurrencyValue(selectedDurationRow.estimated_procurement_exposure_crore, currency)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#666666] block font-sans">Mitigated Exposure</span>
+                  <strong className="text-[#00df8f]">
+                    {formatCurrencyValue(selectedDurationRow.mitigated_procurement_exposure_crore, currency)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#666666] block font-sans">Incremental vs 7d</span>
+                  <strong className="text-[#f5a623]">
+                    +{formatCurrencyValue(selectedDurationRow.incremental_exposure_vs_baseline_duration_crore, currency)}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#666666] block font-sans">Production Curtailment</span>
+                  <strong className="text-[#f7f7f7]">{selectedDurationRow.production_curtailment_pct}%</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#666666] block font-sans">Buffer Consumed</span>
+                  <strong className="text-[#f7f7f7]">{selectedDurationRow.inventory_buffer_consumed_units} units</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#666666] block font-sans">Alt. Sourcing Recovered</span>
+                  <strong className="text-[#00df8f]">
+                    {selectedDurationRow.alternative_sourcing_units_recovered} units ({selectedDurationRow.alternative_sourcing_recovery_pct}%)
+                  </strong>
+                </div>
+              </div>
+              <div className="pt-2 border-t border-[#1a1a1a] text-[10px] text-[#94a3b8] space-y-0.5">
+                <div>
+                  Portfolio 95% PCaR (annual MC, separate):{' '}
+                  <strong className="text-[#f7f7f7] font-mono">
+                    {formatCurrencyValue(selectedDurationRow.portfolio_pcar_95_crore, currency)}
+                  </strong>
+                </div>
+                <div>
+                  Component Value Exposed (Module F, unmitigated):{' '}
+                  <strong className="text-[#f7f7f7] font-mono">
+                    ₹{selectedDurationRow.component_value_exposed_unmitigated_crore} Cr
+                  </strong>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Temporal Context & Forecasting Section */}
+      <section
+        aria-label="Temporal Context and Forecasting"
+        className="rounded-lg border border-[#222222] bg-[#070707] p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a1a1a] pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[#f7f7f7]">Temporal Context &amp; Forecasting</h2>
+            <p className="text-[11px] text-[#a5a5a5]">
+              Separates historical baselines, current public news freshness, and hypothetical future duration scenarios.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <label htmlFor="freshness-threshold" className="text-[#a5a5a5] text-[11px]">
+              Freshness Threshold (days):
+            </label>
+            <input
+              id="freshness-threshold"
+              type="number"
+              min={1}
+              max={30}
+              value={freshnessThresholdDays}
+              onChange={(e) => setFreshnessThresholdDays(Math.max(1, Math.min(30, Number(e.target.value) || 7)))}
+              className="w-14 rounded border border-[#2a2a2a] bg-[#0c0c0c] px-2 py-1 text-xs font-mono text-[#f7f7f7]"
+            />
+            <span
+              className={`rounded px-2 py-0.5 text-[10px] font-mono border ${
+                temporalMeta.freshnessLabel === 'Fresh Signal'
+                  ? 'border-[#00df8f]/40 bg-[#00df8f]/15 text-[#00df8f]'
+                  : temporalMeta.freshnessLabel === 'Aging Signal'
+                  ? 'border-[#f5a623]/40 bg-[#f5a623]/15 text-[#f5a623]'
+                  : 'border-[#666666]/40 bg-[#666666]/15 text-[#a5a5a5]'
+              }`}
+            >
+              {temporalMeta.freshnessLabel}
+              {temporalMeta.ageDays !== null ? ` (${temporalMeta.ageDays}d old)` : ''}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded border border-[#1a1a1a] bg-[#0b0b0b] p-3">
+            <span className="text-[10px] text-[#666666] uppercase block">1. News Publication Date</span>
+            <strong className="font-mono text-[#f7f7f7] mt-1 block">{temporalMeta.publicationDate}</strong>
+          </div>
+          <div className="rounded border border-[#1a1a1a] bg-[#0b0b0b] p-3">
+            <span className="text-[10px] text-[#666666] uppercase block">2. Event Detection Date</span>
+            <strong className="font-mono text-[#f7f7f7] mt-1 block">{temporalMeta.detectionDate}</strong>
+          </div>
+          <div className="rounded border border-[#1a1a1a] bg-[#0b0b0b] p-3">
+            <span className="text-[10px] text-[#666666] uppercase block">3. Data As-of Date</span>
+            <strong className="font-mono text-[#00c8ff] mt-1 block">{temporalMeta.asOfDate} (UTC)</strong>
+          </div>
+          <div className="rounded border border-[#1a1a1a] bg-[#0b0b0b] p-3">
+            <span className="text-[10px] text-[#666666] uppercase block">4. Selected Duration &amp; Horizon</span>
+            <strong className="font-mono text-[#00df8f] mt-1 block">
+              {selectedDurationDays}d Disruption / {temporalMeta.forecastHorizon} Horizon
+            </strong>
+          </div>
+          <div className="rounded border border-[#1a1a1a] bg-[#0b0b0b] p-3 sm:col-span-2">
+            <span className="text-[10px] text-[#666666] uppercase block">5. Historical Trade Data Vintage</span>
+            <strong className="font-mono text-[#f7f7f7] mt-1 block text-[11px]">{temporalMeta.tradeVintage}</strong>
+          </div>
+          <div className="rounded border border-[#1a1a1a] bg-[#0b0b0b] p-3 sm:col-span-2">
+            <span className="text-[10px] text-[#666666] uppercase block">6. Backtesting Reference &amp; Market Shares</span>
+            <strong className="font-mono text-[#f7f7f7] mt-1 block text-[11px]">{temporalMeta.backtestPeriod}</strong>
+          </div>
+        </div>
+        <p className="text-[11px] font-mono text-[#f5a623]">
+          Scenario-Based Financial Forecast — Not a Guaranteed Prediction. Forecast Start Date: {temporalMeta.forecastStartDate}.
+        </p>
       </section>
     </div>
   );

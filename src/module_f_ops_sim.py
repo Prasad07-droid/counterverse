@@ -899,3 +899,222 @@ def simulate_operations(req: OperationalSimulationRequest) -> Dict[str, Any]:
         },
         "warnings": warnings,
     }
+
+
+class DurationImpactRequest(BaseModel):
+    """Request schema for 7/14/30/60/90-day Disruption Duration Impact Analysis."""
+
+    target_oem: str = Field(default="Maruti Suzuki", min_length=1, max_length=120)
+    durations: List[int] = Field(default_factory=lambda: [7, 14, 30, 60, 90], min_length=1, max_length=10)
+    evaluation_horizon_days: int = Field(default=90, ge=7, le=365)
+    supply_reduction_pct: Decimal = Field(default=Decimal("60"), ge=Decimal("0"), le=Decimal("100"))
+    risk_score: float = Field(default=0.65, ge=0.0, le=1.0)
+    opening_inventory_units: Decimal = Field(default=Decimal("2400"), ge=Decimal("0"))
+    daily_demand_units: Decimal = Field(default=Decimal("400"), gt=Decimal("0"))
+    baseline_daily_supply_units: Decimal = Field(default=Decimal("400"), ge=Decimal("0"))
+    affected_supply_share: Decimal = Field(default=Decimal("1.0"), ge=Decimal("0"), le=Decimal("1"))
+    unit_cost_inr: Optional[Decimal] = Field(default=Decimal("1850"), ge=Decimal("0"))
+    unit_cost_verified: bool = Field(default=True)
+    alternative_spare_daily_capacity_units: Decimal = Field(default=Decimal("150"), ge=Decimal("0"))
+    alternative_lead_time_days: int = Field(default=5, ge=0, le=90)
+    assumptions_mode: Literal["caller_supplied", "illustrative_corridor_default"] = "illustrative_corridor_default"
+    mc_samples: int = Field(default=10000, ge=100, le=500000)
+    random_seed: int = Field(default=42)
+
+
+def analyze_duration_impact(req: DurationImpactRequest) -> Dict[str, Any]:
+    """
+    Evaluate 7/14/30/60/90-day disruption durations using Module F (simulate_operations)
+    for inventory buffer depletion, alternative sourcing recovery, and unmet demand, paired
+    with the existing Module D/E portfolio PCaR reference (never multiplying PCaR by days).
+    """
+    from src.module_c_causal import simulate_causal_impact
+    from src.module_d_mc import run_monte_carlo
+    from src.module_e_pcar import (
+        DEFAULT_COMTRADE_HS8542_BASELINE_CRORE,
+        OEM_PROFILES,
+        calculate_pcar,
+        calculate_pcar_by_company,
+    )
+
+    sorted_durations = sorted({max(0, min(365, int(d))) for d in req.durations})
+    horizon = max(req.evaluation_horizon_days, max(sorted_durations))
+
+    # Existing unchanged Module D/E portfolio PCaR reference
+    synth_signal = {
+        "is_disruption": req.risk_score > 0.0,
+        "event_type": "supply_disruption",
+        "severity": max(1, min(5, int(req.risk_score * 5) + 1)) if req.risk_score > 0.0 else 0,
+        "duration_days": 30 if req.risk_score > 0.0 else 0,
+        "recovery_time_days": 30 if req.risk_score > 0.0 else 0,
+        "affected_regions": ["China", "Taiwan"],
+        "component": "Integrated Circuits",
+        "impacted_industries": ["Automotive"],
+        "companies": [],
+    }
+    probs = simulate_causal_impact(synth_signal)
+    mc_res = run_monte_carlo(probs, n_samples=req.mc_samples, random_seed=req.random_seed)
+    macro_pcar = calculate_pcar(mc_res, company_name="Entire Indian Automotive Industry", random_seed=req.random_seed, calculation_mode="SCENARIO")
+    if req.target_oem in ("Macro (aggregate)", "Entire Indian Automotive Industry"):
+        oem_pcar = macro_pcar
+    else:
+        try:
+            oem_pcar = calculate_pcar_by_company(req.target_oem, macro_pcar)
+        except (ValueError, KeyError):
+            oem_pcar = calculate_pcar(mc_res, company_name=req.target_oem, random_seed=req.random_seed, calculation_mode="SCENARIO")
+
+    portfolio_pcar_95 = round(float(oem_pcar.get("pcar_95_crore", 0.0)), 2)
+    profile = OEM_PROFILES.get(req.target_oem, OEM_PROFILES["Maruti Suzuki"])
+    exposed_spend_crore = float(DEFAULT_COMTRADE_HS8542_BASELINE_CRORE) * float(profile["market_share"]) * float(profile["dependency_ratio"])
+    spot_premium_mean = 2.05
+
+    scenarios: List[Dict[str, Any]] = []
+    first_exposure: Optional[float] = None
+    total_horizon_demand = float(req.daily_demand_units) * horizon
+
+    for dur in sorted_durations:
+        alt_allocs = (
+            [
+                AlternativeAllocationInput(
+                    supplier_id="ALT-SUP-1",
+                    component_id="IC-8542",
+                    requested_daily_units=req.alternative_spare_daily_capacity_units,
+                    lead_time_days=req.alternative_lead_time_days,
+                )
+            ]
+            if req.alternative_spare_daily_capacity_units > Decimal("0")
+            else []
+        )
+        alt_sups = (
+            [
+                AlternativeSupplierInput(
+                    supplier_id="ALT-SUP-1",
+                    supplier_name="Secondary Qualified IC Supplier",
+                    spare_daily_capacity_units=req.alternative_spare_daily_capacity_units,
+                    capacity_verified=True,
+                )
+            ]
+            if req.alternative_spare_daily_capacity_units > Decimal("0")
+            else []
+        )
+        ops_horizon = min(60, horizon)
+        ops_dur = min(60, dur)
+        ops_req = OperationalSimulationRequest(
+            horizon_days=ops_horizon,
+            disruption_duration_days=ops_dur,
+            supply_reduction_pct=req.supply_reduction_pct,
+            assumptions_mode=req.assumptions_mode,
+            components=[
+                OperationalComponentInput(
+                    component_id="IC-8542",
+                    component_name="Automotive MCU / IC (HS 8542)",
+                    opening_inventory_units=req.opening_inventory_units,
+                    daily_demand_units=req.daily_demand_units,
+                    baseline_daily_supply_units=req.baseline_daily_supply_units,
+                    affected_supply_share=req.affected_supply_share,
+                    unit_cost_inr=req.unit_cost_inr,
+                    unit_cost_verified=req.unit_cost_verified,
+                )
+            ],
+            alternative_suppliers=alt_sups,
+            alternative_allocations=alt_allocs,
+            pcar_context={"portfolio_pcar_95_crore": portfolio_pcar_95},
+        )
+        ops = simulate_operations(ops_req)
+        unmet_unmit = float(ops["operational_comparison"]["unmitigated_unmet_units"])
+        unmet_mit = float(ops["operational_comparison"]["mitigated_unmet_units"])
+        unmit_closing = float(ops["unmitigated"]["components"]["IC-8542"]["summary"]["ending_inventory_units"])
+        mit_closing = float(ops["mitigated"]["components"]["IC-8542"]["summary"]["ending_inventory_units"])
+        first_stockout_unmit = ops["operational_comparison"]["unmitigated_first_stockout_day"]
+        first_stockout_mit = ops["operational_comparison"]["mitigated_first_stockout_day"]
+
+        if horizon > 60:
+            daily_demand = float(req.daily_demand_units)
+            base_supply = float(req.baseline_daily_supply_units)
+            aff_share = float(req.affected_supply_share)
+            red_pct = float(req.supply_reduction_pct)
+            disrupted_supply = base_supply * (1.0 - aff_share * (red_pct / 100.0))
+            alt_cap = float(req.alternative_spare_daily_capacity_units)
+            alt_lead = int(req.alternative_lead_time_days)
+
+            for d in range(61, horizon + 1):
+                reg_supply = disrupted_supply if d <= dur else base_supply
+
+                avail_unmit = unmit_closing + reg_supply
+                cons_unmit = min(avail_unmit, daily_demand)
+                day_unmet_unmit = max(0.0, daily_demand - avail_unmit)
+                unmit_closing = avail_unmit - cons_unmit
+                unmet_unmit += day_unmet_unmit
+                if day_unmet_unmit > 0 and first_stockout_unmit is None:
+                    first_stockout_unmit = d
+
+                alt_arrival = alt_cap if (alt_cap > 0 and (d - alt_lead) >= 1) else 0.0
+                avail_mit = mit_closing + reg_supply + alt_arrival
+                cons_mit = min(avail_mit, daily_demand)
+                day_unmet_mit = max(0.0, daily_demand - avail_mit)
+                mit_closing = avail_mit - cons_mit
+                unmet_mit += day_unmet_mit
+                if day_unmet_mit > 0 and first_stockout_mit is None:
+                    first_stockout_mit = d
+
+        units_rec = max(0.0, unmet_unmit - unmet_mit)
+        rec_pct = round((units_rec / unmet_unmit) * 100.0, 2) if unmet_unmit > 0 else 0.0
+
+        opening_inv = float(req.opening_inventory_units)
+        buffer_consumed = round(max(0.0, opening_inv - unmit_closing), 2)
+
+        buffered_curtailment_ratio = (unmet_unmit / total_horizon_demand) if total_horizon_demand > 0 else 0.0
+        mitigated_curtailment_ratio = (unmet_mit / total_horizon_demand) if total_horizon_demand > 0 else 0.0
+
+        est_proc_exposure = round(exposed_spend_crore * buffered_curtailment_ratio * spot_premium_mean, 2)
+        mitigated_proc_exposure = round(exposed_spend_crore * mitigated_curtailment_ratio * spot_premium_mean, 2)
+        if first_exposure is None:
+            first_exposure = est_proc_exposure
+        incremental_vs_shortest = round(max(0.0, est_proc_exposure - first_exposure), 2)
+
+        if req.unit_cost_verified and req.unit_cost_inr is not None:
+            unit_cost = float(req.unit_cost_inr)
+            comp_val_unmit = round((unmet_unmit * unit_cost) / 10_000_000.0, 4)
+            comp_val_mit = round((unmet_mit * unit_cost) / 10_000_000.0, 4)
+        else:
+            comp_val_unmit = ops["component_value_exposure"]["unmitigated"]["total_exposed_crore"]
+            comp_val_mit = ops["component_value_exposure"]["mitigated"]["total_exposed_crore"]
+
+        scenarios.append({
+            "duration_days": dur,
+            "evaluation_horizon_days": horizon,
+            "estimated_procurement_exposure_crore": est_proc_exposure,
+            "mitigated_procurement_exposure_crore": mitigated_proc_exposure,
+            "incremental_exposure_vs_baseline_duration_crore": incremental_vs_shortest,
+            "mitigation_savings_crore": round(max(0.0, est_proc_exposure - mitigated_proc_exposure), 2),
+            "production_curtailment_pct": round(buffered_curtailment_ratio * 100.0, 2),
+            "mitigated_curtailment_pct": round(mitigated_curtailment_ratio * 100.0, 2),
+            "inventory_buffer_consumed_units": buffer_consumed,
+            "first_stockout_day": first_stockout_unmit,
+            "mitigated_first_stockout_day": first_stockout_mit,
+            "unmitigated_unmet_units": round(unmet_unmit, 2),
+            "mitigated_unmet_units": round(unmet_mit, 2),
+            "alternative_sourcing_units_recovered": round(units_rec, 2),
+            "alternative_sourcing_recovery_pct": rec_pct,
+            "component_value_exposed_unmitigated_crore": comp_val_unmit,
+            "component_value_exposed_mitigated_crore": comp_val_mit,
+            "portfolio_pcar_95_crore": portfolio_pcar_95,
+        })
+
+    return {
+        "target_oem": req.target_oem,
+        "evaluation_horizon_days": horizon,
+        "portfolio_pcar_95_crore": portfolio_pcar_95,
+        "exposed_spend_crore": round(exposed_spend_crore, 2),
+        "spot_premium_mean": spot_premium_mean,
+        "assumptions_mode": req.assumptions_mode,
+        "forecast_label": "Scenario-Based Financial Forecast — Not a Guaranteed Prediction.",
+        "metrics_are_non_additive": True,
+        "methodology_note": (
+            "Each duration runs Module F day-by-day inventory conservation with opening safety stock "
+            "and lead-time-constrained alternative sourcing over a fixed evaluation horizon. "
+            "Portfolio PCaR (annual MC) and Component Value Exposed are kept strictly separate and non-additive."
+        ),
+        "scenarios": scenarios,
+    }
+

@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ARTICLE_AGE_DAYS = 365
 PREFERRED_RECENT_DAYS = 30
+DEFAULT_FRESHNESS_THRESHOLD_DAYS = 7
 FUTURE_SKEW_TOLERANCE_SECONDS = 300  # 5 minutes clock skew
 
 PLACEHOLDER_DOMAINS = {
@@ -127,6 +128,57 @@ def validate_publication_date(
         return False, dt, ["older_than_365_days"]
 
     return True, dt, []
+
+
+def classify_news_freshness(
+    raw_published_at: Optional[str],
+    now_utc: Optional[datetime] = None,
+    freshness_threshold_days: int = DEFAULT_FRESHNESS_THRESHOLD_DAYS,
+) -> Dict[str, Any]:
+    """
+    Classify article freshness relative to `now_utc`:
+      - 0..freshness_threshold_days (default 7): 'Fresh Signal' (current)
+      - (threshold+1)..30 days: 'Aging Signal' (current/aging)
+      - >30 days: 'Historical Signal' (historical)
+      - Missing/invalid/future date: 'Unverified Date'
+    Never invents missing dates.
+    """
+    now = now_utc or datetime.now(timezone.utc)
+    threshold = max(1, int(freshness_threshold_days))
+    dt = parse_utc_datetime(raw_published_at)
+    if dt is None:
+        return {
+            "freshness_classification": "Unverified Date",
+            "news_age_days": None,
+            "is_historical_signal": None,
+            "freshness_threshold_days": threshold,
+            "published_at_utc": None,
+        }
+    if dt > (now + timedelta(seconds=FUTURE_SKEW_TOLERANCE_SECONDS)):
+        return {
+            "freshness_classification": "Unverified Date",
+            "news_age_days": None,
+            "is_historical_signal": None,
+            "freshness_threshold_days": threshold,
+            "published_at_utc": dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+    age_days = max(0, int((now - dt).total_seconds() // 86400))
+    if age_days <= threshold:
+        label = "Fresh Signal"
+        is_hist = False
+    elif age_days <= PREFERRED_RECENT_DAYS:
+        label = "Aging Signal"
+        is_hist = False
+    else:
+        label = "Historical Signal"
+        is_hist = True
+    return {
+        "freshness_classification": label,
+        "news_age_days": age_days,
+        "is_historical_signal": is_hist,
+        "freshness_threshold_days": threshold,
+        "published_at_utc": dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
 
 
 def canonicalize_url(raw_url: str) -> str:
@@ -712,6 +764,7 @@ def normalize_and_validate_article(
     article_id = hashlib.sha256(id_seed.encode("utf-8")).hexdigest()[:16]
 
     pub_display = pub_dt.strftime("%d %b %Y %H:%M UTC") if pub_dt else "Unverified Date"
+    freshness_info = classify_news_freshness(raw_pub_at, now_utc=now)
 
     return {
         "article_id": article_id,
@@ -733,6 +786,10 @@ def normalize_and_validate_article(
         "published_at": published_iso,
         "pub_date": pub_display,
         "pubDate": pub_display,
+        "freshness_classification": freshness_info["freshness_classification"],
+        "news_age_days": freshness_info["news_age_days"],
+        "is_historical_signal": freshness_info["is_historical_signal"],
+        "freshness_threshold_days": freshness_info["freshness_threshold_days"],
         "first_seen_at": first_seen_iso,
         "seendate": first_seen_iso or "",
         "retrieved_at": retrieved_iso,
