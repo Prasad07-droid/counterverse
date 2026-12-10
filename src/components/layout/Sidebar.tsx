@@ -41,7 +41,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems: { id: NavView; label: string; icon: React.ReactNode }[] = [
     {
       id: 'war-room',
-      label: '01 — Executive War Room',
+      label: '01 — Supply Chain Risk Intelligence',
       icon: <ShieldAlert className="h-4 w-4" />,
     },
     {
