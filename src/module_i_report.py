@@ -7,7 +7,7 @@ Provides:
 3. `generate_report(result: dict) -> dict` integrating data building and PDF export.
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 import os
 import time
 from datetime import datetime, timezone
