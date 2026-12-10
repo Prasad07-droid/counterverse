@@ -1,3 +1,5 @@
+import os
+from urllib.parse import urlencode
 import streamlit as st
 
 # ── Page config: wide layout, no sidebar ──
@@ -52,8 +54,28 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ── URL of the Vite front-end (GitHub Pages) ──
-VITE_URL = "https://prasad07-droid.github.io/counterverse/"
+# ── URL of the Vite front-end (GitHub Pages) + Optional Cloud Backend URL ──
+BASE_VITE_URL = "https://prasad07-droid.github.io/counterverse/"
+
+def _resolve_public_api_url() -> str:
+    raw = ""
+    try:
+        raw = str(st.secrets.get("API_BASE_URL", "") or "").strip()
+    except Exception:
+        raw = ""
+    if not raw:
+        raw = str(os.getenv("API_BASE_URL", "") or "").strip()
+    raw = raw.rstrip("/")
+    if raw.startswith("https://") or raw.startswith("http://"):
+        return raw
+    return ""
+
+_public_api_url = _resolve_public_api_url()
+VITE_URL = (
+    f"{BASE_VITE_URL}?{urlencode({'api_url': _public_api_url})}"
+    if _public_api_url
+    else BASE_VITE_URL
+)
 
 # ── Full-viewport iframe ──
 st.markdown(

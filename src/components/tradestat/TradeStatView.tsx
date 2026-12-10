@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Database, AlertTriangle, CheckCircle2, Download, Globe2, RefreshCw } from 'lucide-react';
-import { getTradestatSummary, getTradestatValidation } from '../../api/client';
+import {
+  classifyTradeApiError,
+  getTradestatSummaryStrict,
+  getTradestatValidationStrict,
+  isLiveApiConfigured,
+  TradeRuntimeStatus,
+} from '../../api/client';
 import { AutomotiveEndUseSection } from './AutomotiveEndUseSection';
 
 interface AnnualSeriesRow {
@@ -20,26 +26,50 @@ export const TradeStatView: React.FC = () => {
   const [validation, setValidation] = useState<any | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<TradeRuntimeStatus>(() =>
+    isLiveApiConfigured() ? 'CONNECTING' : 'BACKEND_UNAVAILABLE'
+  );
+  const [lastRefreshedUtc, setLastRefreshedUtc] = useState<string | null>(null);
 
   const loadData = async () => {
+    if (!isLiveApiConfigured()) {
+      setRuntimeStatus('BACKEND_UNAVAILABLE');
+      setSummary(null);
+      setErrorMsg(
+        'Backend API URL is not configured for this deployed site. Configure API_BASE_URL in Streamlit Secrets or set VITE_API_URL.'
+      );
+      return;
+    }
+
     setLoading(true);
+    setRuntimeStatus('LOADING');
     setErrorMsg(null);
     try {
       const [sumRes, valRes] = await Promise.all([
-        getTradestatSummary(),
-        getTradestatValidation(),
+        getTradestatSummaryStrict(),
+        getTradestatValidationStrict(),
       ]);
-      if (!sumRes) {
-        setErrorMsg('TRADESTAT backend API is unreachable or requires authentication. No illustrative data substituted.');
+      if (!sumRes.ok) {
+        const errStatus = classifyTradeApiError(sumRes);
+        setRuntimeStatus(errStatus);
         setSummary(null);
+        setErrorMsg(`TRADESTAT backend error (${errStatus}): ${sumRes.error}`);
+      } else if (!sumRes.data || typeof sumRes.data !== 'object' || !sumRes.data.by_hs) {
+        setRuntimeStatus('VALIDATION_FAILED');
+        setSummary(null);
+        setErrorMsg('TRADESTAT backend returned an invalid or incomplete JSON payload.');
       } else {
-        setSummary(sumRes);
+        setSummary(sumRes.data);
+        const valStatus = sumRes.data?.validation_summary?.overall_status;
+        setRuntimeStatus(valStatus === 'PASS_WITH_WARNINGS' ? 'PASS_WITH_WARNINGS' : 'LOADED');
+        setLastRefreshedUtc(new Date().toISOString());
       }
-      if (valRes) {
-        setValidation(valRes);
+      if (valRes.ok && valRes.data) {
+        setValidation(valRes.data);
       }
-    } catch {
-      setErrorMsg('Failed to fetch TRADESTAT datasets from backend.');
+    } catch (err: any) {
+      setRuntimeStatus('BACKEND_UNAVAILABLE');
+      setErrorMsg(err?.message || 'Failed to fetch TRADESTAT datasets from backend.');
       setSummary(null);
     } finally {
       setLoading(false);
@@ -120,10 +150,23 @@ export const TradeStatView: React.FC = () => {
               Official TRADESTAT Indian Import Intelligence (China-Focused)
             </h1>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="rounded border border-[#00df8f]/40 bg-[#00df8f]/10 px-2 py-0.5 text-[10px] font-mono text-[#00df8f]">
-              {summary ? `STATUS: ${overallStatus}` : 'API OFFLINE'}
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded border px-2 py-0.5 text-[10px] font-mono ${
+                runtimeStatus === 'PASS_WITH_WARNINGS' || runtimeStatus === 'LOADED'
+                  ? 'border-[#00df8f]/40 bg-[#00df8f]/10 text-[#00df8f]'
+                  : runtimeStatus === 'LOADING' || runtimeStatus === 'CONNECTING'
+                  ? 'border-[#00c8ff]/40 bg-[#00c8ff]/10 text-[#00c8ff]'
+                  : 'border-[#f5a623]/40 bg-[#f5a623]/10 text-[#f5a623]'
+              }`}
+            >
+              {summary ? `STATUS: ${overallStatus}` : runtimeStatus}
             </span>
+            {lastRefreshedUtc && (
+              <span className="text-[10px] font-mono text-[#777777]">
+                Live Backend · {lastRefreshedUtc.slice(11, 19)} UTC
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void loadData()}

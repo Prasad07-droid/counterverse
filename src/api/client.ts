@@ -11,15 +11,50 @@ const DEFAULT_URL =
     ? 'http://localhost:8000'
     : '';
 
-const BASE_URL: string = (
-  import.meta.env.VITE_API_URL !== undefined && import.meta.env.VITE_API_URL !== ''
-    ? import.meta.env.VITE_API_URL
-    : DEFAULT_URL
-).replace(/\/+$/, '');
-const TIMEOUT_MS = 4000;
+export function resolveApiBaseUrl(): string {
+  if (typeof window !== 'undefined' && window.location) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qUrl = (params.get('api_url') || '').trim().replace(/\/+$/, '');
+      if (qUrl && (qUrl.startsWith('https://') || qUrl.startsWith('http://'))) {
+        try {
+          window.localStorage?.setItem('counterverse_api_url', qUrl);
+        } catch {
+          // Ignore storage errors
+        }
+        return qUrl;
+      }
+    } catch {
+      // Ignore query parsing errors
+    }
+  }
+
+  const envUrl =
+    import.meta.env.VITE_API_URL !== undefined && import.meta.env.VITE_API_URL !== ''
+      ? String(import.meta.env.VITE_API_URL).trim().replace(/\/+$/, '')
+      : '';
+  if (envUrl) return envUrl;
+
+  if (typeof window !== 'undefined') {
+    try {
+      const storedUrl = (window.localStorage?.getItem('counterverse_api_url') || '').trim().replace(/\/+$/, '');
+      if (storedUrl && (storedUrl.startsWith('https://') || storedUrl.startsWith('http://'))) {
+        return storedUrl;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  return DEFAULT_URL.replace(/\/+$/, '');
+}
+
+export function getApiBaseUrl(): string {
+  return resolveApiBaseUrl();
+}
 
 export function isLiveApiConfigured(): boolean {
-  return Boolean(BASE_URL);
+  return Boolean(resolveApiBaseUrl());
 }
 
 export type ApiResult<T> =
@@ -60,19 +95,20 @@ export async function fetchStrict<T>(
   options: RequestInit = {},
   customTimeoutMs?: number
 ): Promise<ApiResult<T>> {
-  if (!BASE_URL) {
+  const baseUrl = resolveApiBaseUrl();
+  if (!baseUrl) {
     return {
       ok: false,
-      error: 'Backend API URL is not configured (offline mode). Start the FastAPI server or set VITE_API_URL.',
+      error: 'Backend API URL is not configured. Set API_BASE_URL in Streamlit Secrets or VITE_API_URL.',
     };
   }
 
   const controller = new AbortController();
-  const timeoutMs = customTimeoutMs || TIMEOUT_MS;
+  const timeoutMs = customTimeoutMs || 8000;
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `${BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    const url = `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
     const response = await fetch(url, {
       ...options,
       signal: controller.signal,
@@ -164,16 +200,17 @@ async function fetchWithTimeout<T>(
   options: RequestInit = {},
   customTimeoutMs?: number
 ): Promise<T | null> {
-  if (!BASE_URL) {
+  const baseUrl = resolveApiBaseUrl();
+  if (!baseUrl) {
     return null;
   }
 
   const controller = new AbortController();
-  const timeoutMs = customTimeoutMs || TIMEOUT_MS;
+  const timeoutMs = customTimeoutMs || 8000;
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const url = `${BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    const url = `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
     const response = await fetch(url, {
       ...options,
       signal: controller.signal,
@@ -377,14 +414,83 @@ export async function getAutomotiveEndUseValidation(): Promise<any | null> {
 }
 
 export async function exportAutomotiveEndUse(format: 'json' | 'csv', dataset: string = 'feed'): Promise<string | null> {
-  if (!BASE_URL) return null;
+  const baseUrl = resolveApiBaseUrl();
+  if (!baseUrl) return null;
   const params = new URLSearchParams({ format, dataset });
-  const resp = await fetch(`${BASE_URL}/api/v1/tradestat/automotive-end-use/export?${params.toString()}`, {
+  const resp = await fetch(`${baseUrl}/api/v1/tradestat/automotive-end-use/export?${params.toString()}`, {
     method: 'GET',
     headers: getAuthHeaders(),
   });
   if (!resp.ok) return null;
   return await resp.text();
+}
+
+export type TradeRuntimeStatus =
+  | 'CONNECTING'
+  | 'LOADING'
+  | 'LOADED'
+  | 'PASS_WITH_WARNINGS'
+  | 'BACKEND_UNAVAILABLE'
+  | 'AUTHENTICATION_REQUIRED'
+  | 'SOURCE_DATA_MISSING'
+  | 'VALIDATION_FAILED';
+
+export function classifyTradeApiError(res: { ok: false; error: string; status?: number }): TradeRuntimeStatus {
+  if (res.status === 401 || res.status === 403) return 'AUTHENTICATION_REQUIRED';
+  if (res.status === 404) return 'SOURCE_DATA_MISSING';
+  if (res.status === 400 || res.status === 422) return 'VALIDATION_FAILED';
+  return 'BACKEND_UNAVAILABLE';
+}
+
+export async function getApiHealthStrict(): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/health', { method: 'GET' }, 8000);
+}
+
+export async function getTradestatSummaryStrict(hsCode?: string, financialYear?: string): Promise<ApiResult<any>> {
+  const params = new URLSearchParams();
+  if (hsCode) params.set('hs_code', hsCode);
+  if (financialYear) params.set('financial_year', financialYear);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return fetchStrict<any>(`/api/v1/tradestat/summary${qs}`, { method: 'GET' }, 10000);
+}
+
+export async function getTradestatValidationStrict(): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/tradestat/validation', { method: 'GET' }, 10000);
+}
+
+export async function getAutomotiveEndUseSummaryStrict(): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/tradestat/automotive-end-use/summary', { method: 'GET' }, 10000);
+}
+
+export async function getAutomotiveEndUseSourcesStrict(): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/tradestat/automotive-end-use/sources', { method: 'GET' }, 10000);
+}
+
+export async function getAutomotiveEndUseValidationStrict(): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/tradestat/automotive-end-use/validation', { method: 'GET' }, 10000);
+}
+
+export async function exportAutomotiveEndUseStrict(
+  format: 'json' | 'csv',
+  dataset: string = 'feed'
+): Promise<ApiResult<string>> {
+  const baseUrl = resolveApiBaseUrl();
+  if (!baseUrl) {
+    return { ok: false, error: 'Backend API URL is not configured.' };
+  }
+  const params = new URLSearchParams({ format, dataset });
+  try {
+    const resp = await fetch(`${baseUrl}/api/v1/tradestat/automotive-end-use/export?${params.toString()}`, {
+      method: 'GET',
+      headers: getAuthHeaders(),
+    });
+    if (!resp.ok) {
+      return { ok: false, error: `Export failed (HTTP ${resp.status})`, status: resp.status };
+    }
+    return { ok: true, data: await resp.text() };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error exporting dataset.' };
+  }
 }
 
 

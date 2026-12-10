@@ -461,6 +461,8 @@ _DEFAULT_ALLOWED_ORIGINS = [
     "http://127.0.0.1:5173",
     "http://localhost:8501",
     "http://127.0.0.1:8501",
+    "https://prasad07-droid.github.io",
+    "https://counterverse.streamlit.app",
 ]
 _env_allowed_origins = os.getenv("COUNTERVERSE_ALLOWED_ORIGINS")
 ALLOWED_ORIGINS: List[str] = (

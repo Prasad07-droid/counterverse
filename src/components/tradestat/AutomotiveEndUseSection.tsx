@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Layers, AlertTriangle, CheckCircle2, Download, FileSearch, ShieldAlert } from 'lucide-react';
 import {
-  exportAutomotiveEndUse,
-  getAutomotiveEndUseSources,
-  getAutomotiveEndUseSummary,
-  getAutomotiveEndUseValidation,
+  classifyTradeApiError,
+  exportAutomotiveEndUseStrict,
+  getAutomotiveEndUseSourcesStrict,
+  getAutomotiveEndUseSummaryStrict,
+  getAutomotiveEndUseValidationStrict,
+  isLiveApiConfigured,
+  TradeRuntimeStatus,
 } from '../../api/client';
 
 const NA_LABEL = 'N/A — Evidence unavailable';
@@ -17,26 +20,50 @@ export const AutomotiveEndUseSection: React.FC = () => {
   const [selectedSourceId, setSelectedSourceId] = useState<string>('ALL');
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [runtimeStatus, setRuntimeStatus] = useState<TradeRuntimeStatus>(() =>
+    isLiveApiConfigured() ? 'CONNECTING' : 'BACKEND_UNAVAILABLE'
+  );
+  const [lastRefreshedUtc, setLastRefreshedUtc] = useState<string | null>(null);
 
   const loadSection = async () => {
+    if (!isLiveApiConfigured()) {
+      setRuntimeStatus('BACKEND_UNAVAILABLE');
+      setSummary(null);
+      setErrorMsg(
+        'Backend API URL is not configured. Configure API_BASE_URL in Streamlit Secrets or set VITE_API_URL.'
+      );
+      return;
+    }
     setLoading(true);
+    setRuntimeStatus('LOADING');
     setErrorMsg(null);
     try {
       const [sumRes, srcRes, valRes] = await Promise.all([
-        getAutomotiveEndUseSummary(),
-        getAutomotiveEndUseSources(),
-        getAutomotiveEndUseValidation(),
+        getAutomotiveEndUseSummaryStrict(),
+        getAutomotiveEndUseSourcesStrict(),
+        getAutomotiveEndUseValidationStrict(),
       ]);
-      if (!sumRes) {
-        setErrorMsg('Automotive End-Use Intelligence API is unreachable or requires authentication.');
+      if (!sumRes.ok) {
+        const errStatus = classifyTradeApiError(sumRes);
+        setRuntimeStatus(errStatus);
         setSummary(null);
+        setErrorMsg(`Automotive End-Use API error (${errStatus}): ${sumRes.error}`);
+      } else if (!sumRes.data || !Array.isArray(sumRes.data.annual_records)) {
+        setRuntimeStatus('VALIDATION_FAILED');
+        setSummary(null);
+        setErrorMsg('Automotive End-Use backend returned an invalid JSON payload.');
       } else {
-        setSummary(sumRes);
+        setSummary(sumRes.data);
+        setRuntimeStatus(
+          sumRes.data.validation_status === 'PASS_WITH_WARNINGS' ? 'PASS_WITH_WARNINGS' : 'LOADED'
+        );
+        setLastRefreshedUtc(new Date().toISOString());
       }
-      if (srcRes) setSourcesPayload(srcRes);
-      if (valRes) setValidationPayload(valRes);
-    } catch {
-      setErrorMsg('Failed to load Automotive End-Use Intelligence datasets.');
+      if (srcRes.ok && srcRes.data) setSourcesPayload(srcRes.data);
+      if (valRes.ok && valRes.data) setValidationPayload(valRes.data);
+    } catch (err: any) {
+      setRuntimeStatus('BACKEND_UNAVAILABLE');
+      setErrorMsg(err?.message || 'Failed to load Automotive End-Use Intelligence datasets.');
       setSummary(null);
     } finally {
       setLoading(false);
@@ -48,9 +75,12 @@ export const AutomotiveEndUseSection: React.FC = () => {
   }, []);
 
   const handleExport = async (format: 'csv' | 'json') => {
-    const content = await exportAutomotiveEndUse(format, 'feed');
-    if (!content) return;
-    const blob = new Blob([content], {
+    const res = await exportAutomotiveEndUseStrict(format, 'feed');
+    if (!res.ok) {
+      setErrorMsg(`Export ${format.toUpperCase()} failed: ${res.error}`);
+      return;
+    }
+    const blob = new Blob([res.data], {
       type: format === 'csv' ? 'text/csv;charset=utf-8;' : 'application/json;charset=utf-8;',
     });
     const url = URL.createObjectURL(blob);
@@ -93,8 +123,13 @@ export const AutomotiveEndUseSection: React.FC = () => {
               Automotive End-Use Intelligence
             </h2>
             <span className="rounded bg-[#00df8f]/15 px-2 py-0.5 text-[10px] font-mono text-[#00df8f] border border-[#00df8f]/30">
-              {summary?.validation_status || (loading ? 'LOADING' : 'UNLOADED')}
+              {summary?.validation_status || runtimeStatus}
             </span>
+            {lastRefreshedUtc && (
+              <span className="text-[10px] font-mono text-[#777777]">
+                {lastRefreshedUtc.slice(11, 19)} UTC
+              </span>
+            )}
           </div>
           <p className="text-xs text-[#a5a5a5] mt-1">
             Separately validated evidence layer: TRADESTAT imports (HS 8542, 8541, 8112) + MoSPI SUT (2022-23 &amp; 2023-24) + EY-IESA &amp; ICRA benchmarks + SIAM historical context.
