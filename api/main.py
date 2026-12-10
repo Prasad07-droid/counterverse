@@ -1653,6 +1653,37 @@ async def export_auto_end_use_endpoint(format: str = "json", dataset: str = "fee
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@app.get("/api/v1/trade/exposure", tags=["TRADESTAT", "Trade Intelligence"], dependencies=[Depends(require_authenticated)])
+async def get_reconciled_trade_exposure_endpoint(hs_code: str = "8542", financial_year: Optional[str] = None):
+    """
+    Returns reconciled TradeStat (primary India INR Crore FY) and UN Comtrade (CY partner
+    cross-reference) exposure for HS 8112, HS 8541, or HS 8542 independently without BOM.
+    """
+    from src.oem_probabilistic_pcar import get_reconciled_hs_trade_exposure
+    code = _validate_hs_param(hs_code) or "8542"
+    return get_reconciled_hs_trade_exposure(hs_code=code, financial_year=financial_year)
+
+
+@app.get("/api/v1/pcar/oem-estimates", tags=["Procurement Cost-at-Risk"], dependencies=[Depends(require_authenticated)])
+async def get_oem_probabilistic_estimates_endpoint(
+    hs_code: str = "8542",
+    duration_days: int = 14,
+    severity_score: float = 0.65,
+):
+    """
+    Returns probabilistic OEM-level financial exposure, Mean Loss, and 95% PCaR
+    for Maruti Suzuki, Tata Motors, Hyundai India, and Mahindra using public trade
+    and operational data without requiring confidential BOM.
+    """
+    from src.oem_probabilistic_pcar import estimate_all_oems_probabilistic_pcar
+    code = _validate_hs_param(hs_code) or "8542"
+    return estimate_all_oems_probabilistic_pcar(
+        hs_code=code,
+        disruption_duration_days=duration_days,
+        severity_score=severity_score,
+    )
+
+
 # ── Auth token endpoint ──────────────────────────────────────────
 from fastapi.security import OAuth2PasswordRequestForm
 

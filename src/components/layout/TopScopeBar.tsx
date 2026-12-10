@@ -1,8 +1,9 @@
 import React from 'react';
-import { Lock, ArrowRight, Database } from 'lucide-react';
+import { ShieldCheck, ArrowRight, Database } from 'lucide-react';
 import { OEMProfile, AppMode } from '../../types';
 import { formatCurrencyValue } from '../../utils/formatters';
 import { MACRO_BASELINE_CRORE } from '../../data/mockData';
+import { estimateOemProbabilisticFinancials } from '../../utils/probabilisticOemPcar';
 
 interface TopScopeBarProps {
   selectedOEM: OEMProfile;
@@ -15,18 +16,23 @@ export const TopScopeBar: React.FC<TopScopeBarProps> = ({
   appMode = 'decision',
   onToggleMode,
 }) => {
+  const oemEst = React.useMemo(
+    () => estimateOemProbabilisticFinancials(selectedOEM.id, '8542', 14, 0.65),
+    [selectedOEM.id]
+  );
+
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[#222222] bg-[#070707]/90 backdrop-blur-md px-4 py-2.5 sm:px-6">
       <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between text-xs">
         {/* Left: Scope details */}
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          <div className="inline-flex items-center gap-1.5 font-medium text-[#1787ff] text-[11px] tracking-wider uppercase">
-            <Lock className="h-3.5 w-3.5 text-[#1787ff]" />
-            <span>SCOPE LOCKED</span>
+          <div className="inline-flex items-center gap-1.5 font-medium text-[#00df8f] text-[11px] tracking-wider uppercase">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#00df8f]" />
+            <span>CORRIDOR SCOPE</span>
           </div>
 
           <span className="rounded border border-[#1787ff]/40 bg-[#1787ff]/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-[#00c8ff]">
-            HS 8112 → HS 8542
+            HS 8112 · 8541 · 8542
           </span>
 
           <div className="hidden lg:flex items-center gap-1.5 text-[#a5a5a5] text-[11px]">
@@ -72,13 +78,13 @@ export const TopScopeBar: React.FC<TopScopeBarProps> = ({
         <div className="flex items-center gap-3 shrink-0 text-[11px] font-mono">
           <div
             className="flex items-center gap-1.5 text-[#a5a5a5]"
-            title={selectedOEM.allocationStatus || 'OEM-specific procurement/BOM evidence required'}
+            title={oemEst.estimationBasis}
           >
-            <span className="text-[#666666]">OEM PCaR:</span>
-            <strong className={selectedOEM.allocatedBaselineCr != null ? 'text-[#f7f7f7]' : 'text-[#f5a623]'}>
+            <span className="text-[#666666]">OEM 95% PCaR (Est.):</span>
+            <strong className="text-[#00c8ff]">
               {selectedOEM.allocatedBaselineCr != null
                 ? formatCurrencyValue(selectedOEM.allocatedBaselineCr, 'INR')
-                : 'UNAVAILABLE'}
+                : formatCurrencyValue(Math.round(oemEst.pcar95Cr), 'INR')}
             </strong>
           </div>
 

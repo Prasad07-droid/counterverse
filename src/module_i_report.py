@@ -1370,6 +1370,48 @@ def _pcar_display_summary(pcar: Dict[str, Any]) -> Tuple[str, str]:
     return f"UNAVAILABLE ({pcar.get('allocation_status', 'MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE')})", "UNAVAILABLE"
 
 
+def _add_probabilistic_oem_table(doc: "ReportDocument", plain_language: bool = False) -> None:
+    """Render probabilistic 4-OEM comparison (HS 8542, public trade data, no BOM required)."""
+    try:
+        from src.oem_probabilistic_pcar import estimate_all_oems_probabilistic_pcar
+        all_oems = estimate_all_oems_probabilistic_pcar(hs_code="8542", disruption_duration_days=14, severity_score=0.65).get("oems", {})
+        if not all_oems:
+            return
+        rows = []
+        for name in ("Maruti Suzuki", "Tata Motors", "Hyundai India", "Mahindra"):
+            item = all_oems.get(name)
+            if not item:
+                continue
+            u = item.get("uncertainty_range_crore", {})
+            rows.append([
+                name,
+                f"{item.get('oem_allocation_share_pct', 0):.2f}%",
+                f"INR {item.get('estimated_horizon_exposure_crore', 0):.2f} Cr",
+                f"INR {item.get('mean_loss_crore', 0):.2f} Cr",
+                f"INR {item.get('pcar_95_crore', 0):.2f} Cr (P5-P95: {u.get('p5', 0):.1f}-{u.get('p95', 0):.1f})",
+            ])
+        if rows:
+            col4 = "1-in-20 Bad Case & Range" if plain_language else "95% PCaR & Range"
+            col3 = "Expected Loss" if plain_language else "Mean Loss"
+            intro = (
+                "Probabilistic OEM Exposure Comparison (HS 8542, 14-day scenario; Public Trade Data — Not Verified BOM):"
+                if plain_language
+                else "Probabilistic OEM Exposure Comparison (HS 8542, 14d, 10,000 MC draws, seed=42; Public Data & Multi-Factor Proxies — Not Verified BOM):"
+            )
+            doc.add_paragraph(
+                intro,
+                size=8.2,
+                color=PALETTE["slate"],
+            )
+            doc.add_data_table(
+                ["Target OEM", "Alloc Share", "Horizon Exposure", col3, col4],
+                rows,
+                [95, 62, 95, 88, 155],
+            )
+    except Exception:
+        pass
+
+
 def _render_officer_pdf_bytes(data: Dict[str, Any]) -> bytes:
     """Render 12-section executive Officer Decision Report in plain operational language."""
     meta = data.get("metadata", {})
@@ -1480,6 +1522,7 @@ def _render_officer_pdf_bytes(data: Dict[str, Any]) -> bytes:
             ],
             border_color=PALETTE["medium"],
         )
+    _add_probabilistic_oem_table(doc, plain_language=True)
 
     # 9. Disruption Scenario Assessment
     doc.add_section_heading("9. DISRUPTION SCENARIO ASSESSMENT")
@@ -1738,6 +1781,7 @@ def _render_analyst_pdf_bytes(data: Dict[str, Any]) -> bytes:
         [170, 95, 230],
     )
     doc.add_paragraph(analyst_sec["worked_formula_line"], size=8.0, color=PALETTE["navy"])
+    _add_probabilistic_oem_table(doc)
 
     # 12. Mitigation Options and Benefit Status
     doc.add_section_heading("12. MITIGATION OPTIONS AND BENEFIT STATUS")

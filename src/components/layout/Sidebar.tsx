@@ -112,11 +112,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* Locked Scope Badge */}
+          {/* Corridor Scope Badge */}
           <div className="mt-4 flex items-center gap-2 rounded border border-[#222222] bg-[#0b0b0b] px-3 py-2 text-xs">
             <span className="h-2 w-2 rounded-full bg-[#00df8f] shadow-[0_0_6px_#00df8f]" />
             <span className="font-mono text-[11px] font-medium text-[#a5a5a5]">
-              Locked Scope: <strong className="text-[#f7f7f7]">HS 8112 → HS 8542</strong>
+              Corridor Scope: <strong className="text-[#f7f7f7]">HS 8112 · 8541 · 8542</strong>
             </span>
           </div>
 

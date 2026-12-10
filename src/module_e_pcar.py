@@ -110,18 +110,21 @@ def calculate_pcar(
     random_seed: Optional[int] = None,
     auto_sector_share: Optional[float] = None,
     calculation_mode: Optional[str] = None,
+    hs_code: str = "8542",
+    disruption_duration_days: int = 14,
+    severity_score: float = 0.65,
 ) -> dict:
     """
     Calculates Procurement Cost-at-Risk (PCaR) metrics based on simulated production drop samples.
 
     Methodology Governance:
-      - When called with the default India-wide UN Comtrade HS 8542 baseline and without
-        explicit ``calculation_mode="SCENARIO"`` or ``"CUSTOM_BOM"``, OEM-specific rupee
-        PCaR is marked ``UNAVAILABLE`` (``MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE`` /
-        ``OEM_SPECIFIC_ALLOCATION_UNAVAILABLE``) rather than multiplying national HS 8542
-        imports by passenger-vehicle market share as if it were verified OEM procurement.
-      - When ``calculation_mode="SCENARIO"`` is explicitly requested, computes conditional
-        scenario exposure clearly tagged ``SCENARIO — NOT VERIFIED PROCUREMENT``.
+      - When called with the default India-wide baseline and without an explicit override,
+        computes a probabilistic OEM-level financial estimate (``PROBABILISTIC_PUBLIC_ESTIMATE``)
+        using reconciled TradeStat + UN Comtrade data, multi-factor OEM allocation (SIAM share,
+        production volume, semiconductor intensity, dependency ratio), and 10,000-draw Monte Carlo
+        (seed=42) without requiring confidential BOM data.
+      - When ``calculation_mode="CUSTOM_BOM"`` or ``"SCENARIO"`` is passed, computes the
+        corresponding BOM-backed or explicit scenario metrics.
     """
     logger.info(f"Calculating PCaR metrics for enterprise: {company_name}...")
     
@@ -137,11 +140,76 @@ def calculate_pcar(
     dependency_ratio = profile["dependency_ratio"]
     is_comtrade_default = abs(float(baseline_revenue_crore) - DEFAULT_COMTRADE_HS8542_BASELINE_CRORE) < 1.0
     if calculation_mode is None:
-        effective_mode = "UNAVAILABLE" if is_comtrade_default else "SCENARIO"
+        effective_mode = "PROBABILISTIC_PUBLIC_ESTIMATE" if is_comtrade_default else "SCENARIO"
     else:
         effective_mode = str(calculation_mode).strip().upper()
-        if effective_mode not in {"UNAVAILABLE", "SCENARIO", "CUSTOM_BOM"}:
+        if effective_mode not in {"UNAVAILABLE", "SCENARIO", "CUSTOM_BOM", "PROBABILISTIC_PUBLIC_ESTIMATE"}:
             raise ValueError(f"Unsupported calculation_mode '{calculation_mode}'")
+
+    if effective_mode == "PROBABILISTIC_PUBLIC_ESTIMATE":
+        from src.oem_probabilistic_pcar import estimate_oem_probabilistic_pcar
+        prob = estimate_oem_probabilistic_pcar(
+            company_name=company_name,
+            hs_code=hs_code,
+            disruption_duration_days=disruption_duration_days,
+            severity_score=severity_score,
+            n_samples=max(1000, len(samples_array)) if len(samples_array) > 0 else 10000,
+            random_seed=random_seed if random_seed is not None else 42,
+        )
+        if prob.get("pcar_mode") != "UNAVAILABLE":
+            return {
+                "company_name": prob["company_name"],
+                "hs_code": prob["hs_code"],
+                "hs_description": prob["hs_description"],
+                "pcar_mode": "PROBABILISTIC_PUBLIC_ESTIMATE",
+                "evidence_status": "PROBABILISTIC_ESTIMATE",
+                "is_verified_procurement": False,
+                "allocation_status": prob["allocation_status"],
+                "automotive_end_use_status": "PROBABILISTIC_BENCHMARK_DISTRIBUTION",
+                "national_import_label": "INDIA_WIDE_IMPORT_EXPOSURE",
+                "scenario_label": "PROBABILISTIC ESTIMATE (PUBLIC DATA & PROXIES — NOT VERIFIED BOM)",
+                "confidence_classification": prob["confidence_classification"],
+                "auto_sector_share": prob["auto_end_use_share_mode_pct"] / 100.0,
+                "auto_sector_share_pct": prob["auto_end_use_share_mode_pct"],
+                "auto_sector_share_source": prob["auto_end_use_source"],
+                "market_share_pct": round(market_share * 100, 1),
+                "dependency_ratio_pct": round(dependency_ratio * 100, 1),
+                "oem_allocation_share_pct": prob["oem_allocation_share_pct"],
+                "oem_allocation_details": prob["oem_allocation_details"],
+                "effective_base_crore": prob["estimated_horizon_exposure_crore"],
+                "estimated_daily_exposure_crore": prob["estimated_daily_exposure_crore"],
+                "estimated_horizon_exposure_crore": prob["estimated_horizon_exposure_crore"],
+                "estimated_annual_exposure_crore": prob["estimated_annual_exposure_crore"],
+                "industry_baseline_crore": prob["annual_india_import_crore"],
+                "mean_loss_crore": prob["mean_loss_crore"],
+                "median_loss_crore": prob["p50_loss_crore"],
+                "pcar_95_crore": prob["pcar_95_crore"],
+                "pcar_99_crore": prob["pcar_99_crore"],
+                "worst_case_loss_crore": prob["pcar_99_crore"],
+                "uncertainty_range_crore": prob["uncertainty_range_crore"],
+                "extra_procurement_cost_mean_crore": round(prob["mean_loss_crore"] * (1.05 / 2.05), 2),
+                "extra_procurement_cost_median_crore": round(prob["p50_loss_crore"] * (1.05 / 2.05), 2),
+                "extra_procurement_cost_p95_crore": round(prob["pcar_95_crore"] * (1.05 / 2.05), 2),
+                "extra_procurement_cost_p99_crore": round(prob["pcar_99_crore"] * (1.05 / 2.05), 2),
+                "extra_procurement_cost_worst_case_crore": round(prob["pcar_99_crore"] * (1.05 / 2.05), 2),
+                "lost_output_value_mean_crore": None,
+                "lost_output_value_median_crore": None,
+                "lost_output_value_p95_crore": None,
+                "lost_output_value_p99_crore": None,
+                "lost_output_value_worst_case_crore": None,
+                "lost_output_value_status": "not_calculated_missing_output_value_baseline",
+                "estimation_basis": prob["estimation_basis"],
+                "assumptions": {**PCAR_ASSUMPTIONS, **prob["assumptions"]},
+                "data_source": prob["data_source"],
+                "trade_period": prob["trade_period"],
+                "currency": "INR Crore",
+                "spot_premium_range": prob["spot_premium_range"],
+                "metric_version": METRIC_VERSION,
+                "data_provenance": dict(COMTRADE_DATA_PROVENANCE),
+                "_loss_samples": None,
+                "_extra_procurement_cost_samples": None,
+                "_lost_output_value_samples": None,
+            }
 
     is_maruti = "maruti" in str(company_name).lower()
     if effective_mode == "UNAVAILABLE":
@@ -359,6 +427,15 @@ def calculate_pcar_by_company(
         raise ValueError(
             f"Unsupported company '{company_name}'. "
             f"Must be one of {SUPPORTED_OEM_COMPANIES}."
+        )
+
+    if macro_pcar_result.get("pcar_mode") == "PROBABILISTIC_PUBLIC_ESTIMATE":
+        return calculate_pcar(
+            mc_samples=np.zeros(int(macro_pcar_result.get("mc_n_samples", 10000))),
+            company_name=canonical_name,
+            calculation_mode="PROBABILISTIC_PUBLIC_ESTIMATE",
+            hs_code=str(macro_pcar_result.get("hs_code", "8542")),
+            random_seed=int(macro_pcar_result.get("mc_random_seed", 42)),
         )
 
     # 2. Retrieve OEM profile allocation parameters

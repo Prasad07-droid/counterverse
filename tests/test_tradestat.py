@@ -157,8 +157,7 @@ def test_8_protected_baselines_and_graph_hash_unchanged():
     probs = simulate_causal_impact({"is_disruption": True, "severity": 3, "duration_days": 90})
     mc = run_monte_carlo(probs, n_samples=10000, random_seed=42)
     default_pcar = calculate_pcar(mc, company_name="Maruti Suzuki", random_seed=42)
-    assert default_pcar["pcar_mode"] == "UNAVAILABLE"
-    assert default_pcar["allocation_status"] == "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
-    assert default_pcar["pcar_95_crore"] is None
+    assert default_pcar["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
+    assert default_pcar["pcar_95_crore"] > 0
     pcar = calculate_pcar(mc, company_name="Maruti Suzuki", random_seed=42, calculation_mode="SCENARIO")
     assert pcar["effective_base_crore"] == pytest.approx(3392.68)

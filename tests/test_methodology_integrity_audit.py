@@ -85,7 +85,7 @@ def test_analyze_headline_separates_verification_and_evidence_confidence():
     assert body["data_completeness"] == "PARTIAL_MACRO_ONLY"
     assert body["assumption_dependency"] == "HIGH_TIER_LOOKUP_AND_HEURISTIC_DR"
     assert body["csco_directive"] == "Monitor & Verify Sources (Human Review Required)"
-    assert body["pcar_metrics"]["pcar_mode"] == "UNAVAILABLE"
+    assert body["pcar_metrics"]["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
 
 
 def test_automotive_end_use_15_records_and_4_dimension_coverage():
@@ -122,8 +122,8 @@ def test_project_identity_and_report_titles_corrected():
     assert "Forecasting" not in app.title
     assert expected in REPORT_TITLE
     assert "Forecasting" not in REPORT_TITLE
-    assert expected in FOOTER_TEXT
     assert "Forecasting" not in FOOTER_TEXT
+    assert "CounterVerse" not in FOOTER_TEXT
 
     rpt = generate_report(
         {

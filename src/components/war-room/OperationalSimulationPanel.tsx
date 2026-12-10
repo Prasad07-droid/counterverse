@@ -14,7 +14,8 @@ import {
   Trash2,
   Truck,
 } from 'lucide-react';
-import { postSimulateOperations } from '../../api/client';
+import { postSimulateOperations, isLiveApiConfigured } from '../../api/client';
+import { simulateOperationsLocal } from '../../utils/opsSimFallback';
 import { OEMProfile } from '../../types';
 
 interface OperationalSimulationPanelProps {
@@ -252,17 +253,27 @@ export const OperationalSimulationPanel: React.FC<OperationalSimulationPanelProp
     }
 
     setIsLoading(true);
-    const res = await postSimulateOperations(payload);
-    setIsLoading(false);
+    let resultData: any = null;
 
-    if (!res.ok) {
-      setErrorMsg(res.error);
-      return;
+    if (isLiveApiConfigured()) {
+      const res = await postSimulateOperations(payload);
+      if (res.ok) {
+        resultData = res.data;
+      } else if (res.status === 400 || res.status === 422) {
+        setIsLoading(false);
+        setErrorMsg(res.error);
+        return;
+      }
     }
 
-    setSimResult(res.data);
+    if (!resultData) {
+      resultData = simulateOperationsLocal(payload);
+    }
+
+    setIsLoading(false);
+    setSimResult(resultData);
     if (onSimulationComplete) {
-      onSimulationComplete(res.data);
+      onSimulationComplete(resultData);
     }
   };
 

@@ -28,6 +28,7 @@ interface DecisionModeViewProps {
   incidentText: string;
   activeVector: string;
   activeAnalysis: any;
+  hasAnalyzed?: boolean;
   p95DropPct: number;
   meanDropPct: number;
   currentP95PCaR: number | null;
@@ -123,6 +124,7 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
   incidentText,
   activeVector,
   activeAnalysis,
+  hasAnalyzed = false,
   p95DropPct,
   meanDropPct,
   currentP95PCaR,
@@ -388,7 +390,8 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                 </div>
               )}
 
-              {/* Recommended Action with Net-Benefit Matrix */}
+              {/* Recommended Action with Net-Benefit Matrix (shown only after successful analysis) */}
+              {hasAnalyzed ? (
               <div className="rounded-lg border border-[#00df8f]/30 bg-[#06120e] p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold tracking-wider text-[#00df8f] uppercase">
@@ -455,6 +458,11 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                   </span>
                 </div>
               </div>
+              ) : (
+                <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-4 text-xs text-[#a5a5a5]">
+                  Run <strong className="text-[#f7f7f7]">Analyze Disruption</strong> to generate incident-specific procurement recommendations and net-benefit analysis.
+                </div>
+              )}
 
               {/* Officer Action Bar */}
               <div className="rounded-lg border border-[#1f1f1f] bg-[#0c0c0c] p-4 space-y-3">

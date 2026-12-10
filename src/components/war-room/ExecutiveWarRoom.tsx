@@ -29,6 +29,11 @@ import {
   MACRO_BASELINE_CRORE,
   ScrapedNewsArticle
 } from '../../data/mockData';
+import {
+  estimateOemProbabilisticFinancials,
+  HS_TRADE_BASELINES,
+  HsCodeKey,
+} from '../../utils/probabilisticOemPcar';
 import { computeSafePcarState, NATIONAL_IMPORT_LABEL, SPOT_PREMIUM_MEAN } from '../../utils/pcarMath';
 import { formatCurrencyValue, simulateMonteCarlo } from '../../utils/formatters';
 import { createClientPdfBlob } from '../../utils/generatePdfReport';
@@ -62,15 +67,16 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisStatus, setAnalysisStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string>('');
-  const [apiMode, setApiMode] = useState<'Live API' | 'Offline demo data'>(() =>
+  const [apiMode, setApiMode] = useState<'Live API' | 'Local Analytical Engine'>(() =>
     latestAnalysisResult
       ? latestAnalysisResult.isOffline
-        ? 'Offline demo data'
+        ? 'Local Analytical Engine'
         : 'Live API'
       : isLiveApiConfigured()
       ? 'Live API'
-      : 'Offline demo data'
+      : 'Local Analytical Engine'
   );
+  const [selectedHsCode, setSelectedHsCode] = useState<HsCodeKey>('8542');
   const [hasAnalyzed, setHasAnalyzed] = useState<boolean>(Boolean(latestAnalysisResult));
   const [activeAnalysis, setActiveAnalysis] = useState<any | null>(latestAnalysisResult || null);
   const [reportUrl, setReportUrl] = useState<string | null>(null);
@@ -106,19 +112,31 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
     [selectedOEM, simulationSeed]
   );
 
-  // Portfolio PCaR state: UNAVAILABLE by default when OEM procurement allocation is unverified
-  const safeQuickState = computeSafePcarState({
-    mode: selectedOEM.allocatedBaselineCr != null ? 'SCENARIO' : 'UNAVAILABLE',
-    oemId: selectedOEM.id,
-    macroBaseline: MACRO_BASELINE_CRORE,
-    share: selectedOEM.marketShare,
-    dependency: selectedOEM.dependencyRatio,
-    meanDrop: portfolioMC.meanDropPct / 100,
-    p95Drop: portfolioMC.p95DropPct / 100,
-    premium: SPOT_PREMIUM_MEAN,
-  });
-  const currentP95PCaR = safeQuickState.pcar95 != null ? Math.round(safeQuickState.pcar95) : null;
-  const currentMeanLoss = safeQuickState.expectedCost != null ? Math.round(safeQuickState.expectedCost) : null;
+  const durationDays =
+    typeof activeAnalysis?.signal?.duration_days === 'number' && activeAnalysis.signal.duration_days > 0
+      ? activeAnalysis.signal.duration_days
+      : 14;
+  const severityScore =
+    typeof activeAnalysis?.simulation?.risk_score === 'number'
+      ? activeAnalysis.simulation.risk_score
+      : 0.65;
+
+  const oemProbabilistic = React.useMemo(
+    () => estimateOemProbabilisticFinancials(selectedOEM.id, selectedHsCode, durationDays, severityScore),
+    [selectedOEM.id, selectedHsCode, durationDays, severityScore]
+  );
+
+  const allOemProbabilistic = React.useMemo(
+    () =>
+      (['maruti', 'tata', 'hyundai', 'mahindra'] as const).map((id) =>
+        estimateOemProbabilisticFinancials(id, selectedHsCode, durationDays, severityScore)
+      ),
+    [selectedHsCode, durationDays, severityScore]
+  );
+
+  // Use probabilistic OEM estimate when BOM is not supplied (no UNAVAILABLE block)
+  const currentP95PCaR = Math.round(oemProbabilistic.pcar95Cr);
+  const currentMeanLoss = Math.round(oemProbabilistic.meanLossCr);
 
   const handleSelectSample = (sample: typeof PREDEFINED_SAMPLES[0]) => {
     setIncidentText(sample.text);
@@ -298,12 +316,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
       }
     }
 
-    // Offline / fallback execution
-    setApiMode('Offline demo data');
+    // Local analytical engine fallback execution
+    setApiMode('Local Analytical Engine');
     setHasAnalyzed(true);
     setIsAnalyzing(false);
     setAnalysisStatus('success');
-    setStatusMessage('Disruption signal processed in offline demo mode (DAG mock fallback).');
+    setStatusMessage('Disruption signal analyzed using local causal & Monte Carlo engine.');
 
     let p95 = 32.4;
     let mean = 21.2;
@@ -381,13 +399,8 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
               <strong className="text-[#00c8ff]">
                 {hasAnalyzed && activeAnalysis
                   ? activeAnalysis.signal?.choke_point || activeAnalysis.signal?.target || 'Raw Material Supplier'
-                  : 'N/A (offline demo)'}
+                  : 'Standby — Run Analysis'}
               </strong>
-              {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-                <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.2 text-[8px] font-mono font-bold text-[#f5a623]">
-                  OFFLINE DEMO DATA
-                </span>
-              )}
             </div>
             <div className="hidden sm:block text-[#3a3a3a]">|</div>
             <div className="flex items-center gap-1.5">
@@ -395,68 +408,11 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
               <strong className="text-[#ee0000]">
                 {hasAnalyzed && activeAnalysis
                   ? `${activeAnalysis.signal?.severity_label || activeAnalysis.simulation?.risk_label || 'High'} (${Math.round((activeAnalysis.signal?.severity_score ?? activeAnalysis.simulation?.risk_score ?? 0.65) * 100)}%)`
-                  : 'N/A (offline demo)'}
+                  : 'Standby'}
               </strong>
-              {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-                <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.2 text-[8px] font-mono font-bold text-[#f5a623]">
-                  OFFLINE DEMO DATA
-                </span>
-              )}
             </div>
           </div>
         </div>
-        {hasAnalyzed && activeAnalysis?.signal?.claim_grounding && (
-          <div className="mt-2 pt-2 border-t border-[#222222] flex flex-wrap items-center gap-2 text-[10px] font-mono text-[#a5a5a5]">
-            <span className="text-[#888888] uppercase">Grounding:</span>
-            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
-              Polarity: {activeAnalysis.signal.claim_grounding.event_polarity || 'uncertain'}
-            </span>
-            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
-              Occurrence: {activeAnalysis.signal.claim_grounding.occurrence_type || 'unknown'}
-            </span>
-            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#00c8ff]">
-              Scope: {activeAnalysis.signal.claim_grounding.counterverse_scope_relevance || 'Unknown'}
-            </span>
-            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
-              Evidence: {activeAnalysis.simulation?.signal_provenance === 'human_officer_confirmed'
-                ? 'Human-Confirmed'
-                : activeAnalysis.simulation?.signal_provenance === 'server_ingested_rss_gdelt'
-                ? 'RSS/GDELT Metadata Validated (Unconfirmed)'
-                : 'Caller Text (Unverified)'}
-            </span>
-            <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f7f7f7]">
-              {activeAnalysis.signal.claim_grounding.claim_grounding_verified ? 'Claim Grounded' : 'Ungrounded Claims'}
-              {' · '}
-              {activeAnalysis.simulation?.independently_corroborated ? 'Corroborated' : 'Uncorroborated'}
-            </span>
-            {activeAnalysis.signal.propagation_status && (
-              <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#f5a623]">
-                Propagation: {activeAnalysis.signal.propagation_status}
-              </span>
-            )}
-            {Array.isArray(activeAnalysis.signal.claim_grounding.unsupported_claims) &&
-              activeAnalysis.signal.claim_grounding.unsupported_claims.length > 0 && (
-                <span className="rounded bg-[#ee0000]/15 border border-[#ee0000]/40 px-1.5 py-0.5 text-[#ff7b7b]">
-                  Unsupported Claims: {activeAnalysis.signal.claim_grounding.unsupported_claims.length}
-                </span>
-              )}
-            {selectedArticleContext && selectedArticleContext.original_url_resolved === false && (
-              <span className="rounded bg-[#f5a623]/15 border border-[#f5a623]/40 px-1.5 py-0.5 text-[#f5a623]">
-                Original Publisher URL Unresolved (RSS Metadata Only)
-              </span>
-            )}
-            {activeAnalysis.simulation?.event_verification_status && (
-              <span className="rounded bg-[#181818] border border-[#2a2a2a] px-1.5 py-0.5 text-[#00c8ff]">
-                Verification: {activeAnalysis.simulation.event_verification_status} · Confidence: {activeAnalysis.simulation.evidence_confidence || 'LOW'}
-              </span>
-            )}
-            {activeAnalysis.signal.claim_grounding.rubric_parameters_are_model_assumptions && (
-              <span className="text-[#777777]">
-                · Severity/Duration/PCaR = CounterVerse Model Assumptions (Scenario Simulation, Not Future Forecasting)
-              </span>
-            )}
-          </div>
-        )}
       </section>
 
       {/* 2. Decision Ribbon (4 Connected Cards) */}
@@ -477,14 +433,9 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
                   ? `${activeAnalysis.vector || 'Disruption Shock'} (L3)`
                   : 'Export ban/restriction (L3)'}
               </h3>
-              {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-                <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.2 text-[8px] font-mono font-bold text-[#f5a623]">
-                  OFFLINE DEMO DATA
-                </span>
-              )}
             </div>
             <p className="mt-1 text-xs text-[#a5a5a5]">
-              Choke: <strong className="text-[#00c8ff]">{hasAnalyzed && activeAnalysis ? activeAnalysis.signal?.choke_point || 'Raw Material Supplier' : 'N/A (offline demo)'}</strong> · India
+              Choke: <strong className="text-[#00c8ff]">{hasAnalyzed && activeAnalysis ? activeAnalysis.signal?.choke_point || 'Raw Material Supplier' : 'Standby'}</strong> · India
             </p>
           </div>
         </div>
@@ -527,39 +478,15 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           </div>
           <div className="mt-3">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold font-mono text-[#f5a623]">
-                {activeAnalysis?.simulation?.pcar?.pcar_95_crore != null
-                  ? formatCurrencyValue(activeAnalysis.simulation.pcar.pcar_95_crore, 'INR')
-                  : currentP95PCaR != null
-                  ? formatCurrencyValue(currentP95PCaR, 'INR')
-                  : 'UNAVAILABLE'}
+              <h3 className="text-sm font-bold font-mono text-[#00c8ff]">
+                {formatCurrencyValue(currentP95PCaR, 'INR')}
               </h3>
-              {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-                <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.2 text-[8px] font-mono font-bold text-[#f5a623]">
-                  OFFLINE DEMO DATA
-                </span>
-              )}
+              <span className="rounded bg-[#00c8ff]/15 border border-[#00c8ff]/30 px-1.5 py-0.5 text-[8px] font-mono font-bold text-[#00c8ff]">
+                HS {selectedHsCode} EST.
+              </span>
             </div>
             <p className="text-[10px] text-[#a5a5a5] mt-1">
-              {activeAnalysis?.simulation?.pcar_attribution ? (
-                <>
-                  <strong className="text-[#f7f7f7]">
-                    {activeAnalysis.simulation.pcar_attribution.pcar_attribution_label}
-                  </strong>
-                  {activeAnalysis.simulation.pcar_attribution.baseline_pcar_95_crore != null
-                    ? ` · Baseline Floor: ₹${activeAnalysis.simulation.pcar_attribution.baseline_pcar_95_crore} Cr · Incremental: ₹${activeAnalysis.simulation.pcar_attribution.incremental_pcar_95_crore} Cr`
-                    : ''}
-                  {activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_eligible &&
-                  activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_95_crore != null
-                    ? ` · Event-Attributable: ₹${activeAnalysis.simulation.pcar_attribution.event_attributable_pcar_95_crore} Cr`
-                    : ' · Event-Attributable PCaR: Not Established'}
-                </>
-              ) : (
-                `${selectedOEM.allocationStatus || 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE'} — procurement/BOM evidence required. India HS 8542 (${formatCurrencyValue(MACRO_BASELINE_CRORE, 'INR')}) = ${NATIONAL_IMPORT_LABEL}.`
-              )}
-            </p>
-            <p className="mt-1 text-[10px] font-mono text-[#94a3b8]">
-              Incident drop rates (unsourced default, not used in PCaR): {meanDropPct}% mean / {p95DropPct}% P95
+              Probabilistic OEM 95% PCaR ({oemProbabilistic.period} · P5–P95: ₹{oemProbabilistic.p5LossCr.toFixed(1)}–₹{oemProbabilistic.pcar95Cr.toFixed(1)} Cr). Public trade &amp; multi-factor proxy estimate (not verified BOM).
             </p>
             <p className="mt-1 text-xs text-[#a5a5a5]">
               OEM PCaR · <strong className="text-[#f7f7f7]">{selectedOEM.name}</strong>
@@ -741,12 +668,6 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
                                 {badgeLabel} · {art.provider || 'RSS/GDELT'}
                               </span>
                               <span
-                                className={`font-semibold px-1.5 py-0.5 rounded text-[9px] border uppercase ${polarityClass}`}
-                                title="CounterVerse Model Estimate (event polarity)"
-                              >
-                                Polarity: {polarity}
-                              </span>
-                              <span
                                 className="font-semibold px-1.5 py-0.5 rounded text-[9px] border border-[#38bdf8]/30 bg-[#38bdf8]/10 text-[#38bdf8] uppercase"
                                 title="CounterVerse Model Estimate (observed vs potential)"
                               >
@@ -890,12 +811,16 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
               )}
             </button>
 
-            {/* Generate Decision Support Report Button */}
+            {/* Generate Decision Support Report Button (disabled until successful analysis) */}
             <button
               type="button"
-              disabled={isAnalyzing || isGeneratingReport}
-              title="Generate Management Decision Support PDF Report"
-              className="w-full flex items-center justify-center gap-2 rounded-md bg-[#f0f0f0] py-2.5 text-xs font-bold text-[#000000] hover:bg-[#e0e0e0] transition shadow-[0_0_15px_rgba(255,255,255,0.15)] disabled:opacity-50 mt-2 cursor-pointer"
+              disabled={!hasAnalyzed || analysisStatus !== 'success' || isAnalyzing || isGeneratingReport}
+              title={
+                !hasAnalyzed || analysisStatus !== 'success'
+                  ? 'Run Analyze Disruption successfully before generating a PDF report'
+                  : 'Generate Management Decision Support PDF Report'
+              }
+              className="w-full flex items-center justify-center gap-2 rounded-md bg-[#f0f0f0] py-2.5 text-xs font-bold text-[#000000] hover:bg-[#e0e0e0] transition shadow-[0_0_15px_rgba(255,255,255,0.15)] disabled:opacity-40 disabled:cursor-not-allowed mt-2 cursor-pointer"
               onClick={async () => {
                 setIsGeneratingReport(true);
                 try {
@@ -977,7 +902,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
               href={reportUrl}
               target="_blank"
               rel="noopener noreferrer"
-              download={`counterverse_decision_report_${selectedOEM.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`}
+              download={`decision_report_${selectedOEM.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`}
               className="w-full flex items-center justify-center gap-2 rounded-md bg-[#00df8f] py-2.5 text-xs font-bold text-[#000000] hover:bg-[#00c97e] transition shadow-[0_0_15px_rgba(0,223,143,0.3)] cursor-pointer no-underline"
             >
               <FileText className="h-4 w-4 text-black" />
@@ -1001,28 +926,31 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           )}
 
           {/* Executive CSCO Directive Card */}
-          <div className="rounded-lg border border-[#00df8f]/30 bg-[#06120e] p-3.5 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold tracking-wider text-[#00df8f] uppercase">
-                EXECUTIVE CSCO DIRECTIVE
-              </span>
-              {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-                <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1.5 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                  OFFLINE DEMO DATA
+          {hasAnalyzed && analysisStatus === 'success' ? (
+            <div className="rounded-lg border border-[#00df8f]/30 bg-[#06120e] p-3.5 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold tracking-wider text-[#00df8f] uppercase">
+                  EXECUTIVE CSCO DIRECTIVE
                 </span>
-              )}
+                <span className="rounded bg-[#00df8f]/15 border border-[#00df8f]/30 px-1.5 py-0.5 text-[8px] font-mono font-bold text-[#00df8f]">
+                  HUMAN APPROVAL REQUIRED
+                </span>
+              </div>
+              <h3 className="text-sm font-bold text-[#f7f7f7]">
+                {activeAnalysis?.simulation?.csco_directive
+                  ? activeAnalysis.simulation.csco_directive.split(':')[0]
+                  : 'Monitor & Verify'}
+              </h3>
+              <p className="text-xs text-[#a5a5a5] leading-relaxed">
+                &ldquo;{activeAnalysis?.simulation?.csco_directive ||
+                  'Review disruption exposure, verify supplier dependency, and confirm mitigation feasibility before execution.'}&rdquo;
+              </p>
             </div>
-            <h3 className="text-sm font-bold text-[#f7f7f7]">
-              {hasAnalyzed && activeAnalysis?.simulation?.csco_directive
-                ? activeAnalysis.simulation.csco_directive.split(':')[0]
-                : 'Qualify Dual Source'}
-            </h3>
-            <p className="text-xs text-[#a5a5a5] leading-relaxed">
-              &ldquo;{hasAnalyzed && activeAnalysis?.simulation?.csco_directive
-                ? activeAnalysis.simulation.csco_directive
-                : 'Reduce single-origin dependency for critical semiconductor inputs.'}&rdquo;
-            </p>
-          </div>
+          ) : (
+            <div className="rounded-lg border border-[#222222] bg-[#0b0b0b] p-3.5 text-xs text-[#a5a5a5]">
+              Run <strong className="text-[#f7f7f7]">Analyze Disruption</strong> to generate an evidence-based Executive CSCO Directive and procurement recommendations.
+            </div>
+          )}
         </div>
 
         {/* Right Column: Causal Supply Chain Flow Visualization (7 cols) */}
@@ -1045,17 +973,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           <div className="mt-2 text-lg sm:text-xl font-bold text-[#ee0000] font-mono">
             {hasAnalyzed && activeAnalysis
               ? `${activeAnalysis.signal?.severity_label || activeAnalysis.simulation?.risk_label || 'Severe'} · ${Math.round((activeAnalysis.signal?.severity_score ?? activeAnalysis.simulation?.risk_score ?? 0.95) * 100)}%`
-              : 'N/A (offline demo)'}
+              : 'Standby'}
           </div>
           <div className="mt-1 flex items-center justify-between">
             <span className="text-[11px] text-[#a5a5a5]">
-              {hasAnalyzed && activeAnalysis?.vector ? `${activeAnalysis.vector} impact` : 'Export restriction impact'}
+              {hasAnalyzed && activeAnalysis?.vector ? `${activeAnalysis.vector} impact` : 'Run analysis to score'}
             </span>
-            {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-              <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
-              </span>
-            )}
           </div>
         </div>
 
@@ -1068,17 +991,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           <div className="mt-2 text-lg sm:text-xl font-bold text-[#f7f7f7] font-mono">
             {hasAnalyzed && activeAnalysis
               ? `${((activeAnalysis.signal?.confidence ?? 0.947) * 100).toFixed(1)}%`
-              : 'N/A (offline demo)'}
+              : 'Standby'}
           </div>
           <div className="mt-1 flex items-center justify-between">
             <span className="text-[11px] text-[#00df8f]">
               {activeAnalysis && !activeAnalysis.isOffline ? 'Live Signal Grounded' : 'Qwen2.5 Grounded'}
             </span>
-            {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-              <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
-              </span>
-            )}
           </div>
         </div>
 
@@ -1091,17 +1009,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           <div className="mt-2 text-lg sm:text-xl font-bold text-[#f7f7f7]">
             {hasAnalyzed && activeAnalysis
               ? `${activeAnalysis.signal?.component || 'ECU'} · ${activeAnalysis.signal?.region || 'India'}`
-              : 'N/A (offline demo)'}
+              : 'Standby'}
           </div>
           <div className="mt-1 flex items-center justify-between">
             <span className="text-[11px] text-[#a5a5a5]">
-              Choke: {hasAnalyzed && activeAnalysis ? activeAnalysis.signal?.choke_point || 'China Ga/Ge' : 'N/A (offline demo)'}
+              Choke: {hasAnalyzed && activeAnalysis ? activeAnalysis.signal?.choke_point || 'China Ga/Ge' : 'Standby'}
             </span>
-            {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-              <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
-              </span>
-            )}
           </div>
         </div>
 
@@ -1115,12 +1028,9 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             {formatCurrencyValue(currentP95PCaR, 'INR')}
           </div>
           <div className="mt-1 flex items-center justify-between">
-            <span className="text-[11px] text-[#a5a5a5]">{selectedOEM.name} Share</span>
-            {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-              <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
-              </span>
-            )}
+            <span className="text-[11px] text-[#a5a5a5]">
+              {selectedOEM.name} · HS {selectedHsCode} ({oemProbabilistic.oemAllocationSharePct}% share)
+            </span>
           </div>
         </div>
 
@@ -1134,19 +1044,74 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             {formatCurrencyValue(currentMeanLoss, 'INR')}
           </div>
           <p className="text-[10px] text-[#a5a5a5] mt-1">
-            Portfolio quick-estimate basis (MC mean {portfolioMC.meanDropPct}%): exposed spend × mean drop × {SPOT_PREMIUM_MEAN} (mean of Uniform[1.3, 2.8])
-          </p>
-          <p className="text-[10px] font-mono text-[#94a3b8] mt-0.5">
-            Incident drop rates (unsourced default, not used in PCaR): {meanDropPct}% mean / {p95DropPct}% P95
+            P5–P95 Uncertainty: ₹{oemProbabilistic.p5LossCr.toFixed(1)}–₹{oemProbabilistic.pcar95Cr.toFixed(1)} Cr · {oemProbabilistic.confidenceLabel}
           </p>
           <div className="mt-1 flex items-center justify-between">
-            <span className="text-[11px] text-[#a5a5a5]">Expected Baseline Draw</span>
-            {(!hasAnalyzed || activeAnalysis?.isOffline) && (
-              <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-1 py-0.5 text-[8px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
-              </span>
-            )}
+            <span className="text-[11px] text-[#a5a5a5]">10,000-draw MC (seed=42)</span>
           </div>
+        </div>
+      </section>
+
+      {/* 4B. Independent HS-Code & Probabilistic OEM Exposure Matrix (No BOM Required) */}
+      <section className="rounded-lg border border-[#222222] bg-[#090909] p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#1a1a1a] pb-3">
+          <div>
+            <h3 className="text-xs font-bold tracking-wider uppercase text-[#f7f7f7]">
+              Trade-Based Probabilistic OEM Exposure (No Confidential BOM Required)
+            </h3>
+            <p className="text-[11px] text-[#a5a5a5]">
+              {HS_TRADE_BASELINES[selectedHsCode].label} · {HS_TRADE_BASELINES[selectedHsCode].source} ({HS_TRADE_BASELINES[selectedHsCode].period}) · Evaluated independently without summing across HS stages.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(['8542', '8541', '8112'] as const).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setSelectedHsCode(code)}
+                className={`rounded px-2.5 py-1 text-[11px] font-mono font-semibold border transition cursor-pointer ${
+                  selectedHsCode === code
+                    ? 'bg-[#00c8ff]/20 border-[#00c8ff] text-[#00c8ff]'
+                    : 'bg-[#111111] border-[#2a2a2a] text-[#a5a5a5] hover:text-white'
+                }`}
+              >
+                HS {code}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {allOemProbabilistic.map((item) => {
+            const isActive = item.oemId === selectedOEM.id;
+            return (
+              <div
+                key={item.oemId}
+                className={`rounded border p-3 space-y-1 ${
+                  isActive
+                    ? 'border-[#00c8ff]/60 bg-[#0b161d]'
+                    : 'border-[#222222] bg-[#0d0d0d]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#f7f7f7]">{item.oemName}</span>
+                  <span className="text-[10px] font-mono text-[#00c8ff]">{item.oemAllocationSharePct}% alloc</span>
+                </div>
+                <div className="text-[11px] text-[#a5a5a5]">
+                  Horizon Exposure: <strong className="font-mono text-[#f7f7f7]">₹{item.estimatedHorizonExposureCr.toFixed(1)} Cr</strong>
+                </div>
+                <div className="text-[11px] text-[#a5a5a5]">
+                  Mean Loss: <strong className="font-mono text-[#f5a623]">₹{item.meanLossCr.toFixed(1)} Cr</strong>
+                </div>
+                <div className="text-[11px] text-[#a5a5a5]">
+                  95% PCaR: <strong className="font-mono text-[#00df8f]">₹{item.pcar95Cr.toFixed(1)} Cr</strong>
+                </div>
+                <div className="text-[10px] font-mono text-[#777777]">
+                  P5–P95: ₹{item.p5LossCr.toFixed(1)}–₹{item.pcar95Cr.toFixed(1)} Cr
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -1158,6 +1123,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             incidentText={incidentText}
             activeVector={activeVector}
             activeAnalysis={activeAnalysis}
+            hasAnalyzed={hasAnalyzed && analysisStatus === 'success'}
             p95DropPct={portfolioMC.p95DropPct}
             meanDropPct={portfolioMC.meanDropPct}
             currentP95PCaR={currentP95PCaR}

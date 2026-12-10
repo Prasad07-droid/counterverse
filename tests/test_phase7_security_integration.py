@@ -94,10 +94,10 @@ def test_offline_integration_pipeline_pdf_and_no_samples():
     assert mc_result["n_samples"] == 1000
     assert "samples" in mc_result  # Raw internal MC has samples
 
-    # Step 5: PCaR quantification (default top-down OEM allocation is UNAVAILABLE)
+    # Step 5: PCaR quantification (probabilistic public-data estimate without BOM)
     macro_pcar = calculate_pcar(mc_result, company_name="Maruti Suzuki")
-    assert macro_pcar["pcar_mode"] == "UNAVAILABLE"
-    assert macro_pcar["pcar_95_crore"] is None
+    assert macro_pcar["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
+    assert macro_pcar["pcar_95_crore"] > 0
 
     # Step 6: PDF report generation
     pipeline_result = {

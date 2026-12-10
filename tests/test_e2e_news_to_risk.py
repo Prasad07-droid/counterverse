@@ -700,17 +700,14 @@ def test_default_maruti_pcar_unavailable_and_pdf_disclosure():
     )
     assert resp.status_code == 200
     body = resp.json()
-    assert body["pcar_mode"] == "UNAVAILABLE"
-    assert body["evidence_status"] == "UNAVAILABLE"
-    assert body["allocation_status"] == "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+    assert body["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
+    assert body["evidence_status"] == "PROBABILISTIC_ESTIMATE"
     assert body["national_import_label"] == "INDIA_WIDE_IMPORT_EXPOSURE"
-    assert body["effective_base_crore"] is None
-    assert body["mean_loss_crore"] is None
-    assert body["pcar_95_crore"] is None
-    assert body["pcar_99_crore"] is None
-    assert body["pcar_attribution"]["pcar_attribution_status"] == "unavailable_missing_oem_allocation"
+    assert body["mean_loss_crore"] > 0
+    assert body["pcar_95_crore"] > 0
+    assert body["pcar_99_crore"] >= body["pcar_95_crore"]
 
-    # Default PDF must disclose MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE and INDIA-WIDE IMPORT EXPOSURE
+    # Default PDF must disclose probabilistic / non-verified procurement and have zero CounterVerse branding
     rpt = client.post(
         "/api/v1/generate-report",
         json={
@@ -721,6 +718,6 @@ def test_default_maruti_pcar_unavailable_and_pdf_disclosure():
         },
     ).json()
     pdf_txt = _extract_pdf_text(rpt["report_url"])
-    assert "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE" in pdf_txt
     assert "INDIA-WIDE IMPORT EXPOSURE" in pdf_txt
+    assert "CounterVerse" not in pdf_txt
     assert "3,392.69" not in pdf_txt

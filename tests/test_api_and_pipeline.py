@@ -393,7 +393,7 @@ class TestFastAPI:
         assert data["mc_stats"]["n_samples"] == 500
 
     def test_calculate_pcar(self):
-        # Default request without SCENARIO mode -> UNAVAILABLE (no invalid market-share allocation)
+        # Default request without BOM -> PROBABILISTIC_PUBLIC_ESTIMATE (no BOM block)
         resp_default = self.client.post("/api/v1/calculate-pcar", json={
             "company": "Maruti Suzuki",
             "risk_score": 0.7,
@@ -401,10 +401,9 @@ class TestFastAPI:
         })
         assert resp_default.status_code == 200
         d_def = resp_default.json()
-        assert d_def["pcar_mode"] == "UNAVAILABLE"
-        assert d_def["allocation_status"] == "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
+        assert d_def["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
         assert d_def["national_import_label"] == "INDIA_WIDE_IMPORT_EXPOSURE"
-        assert d_def["pcar_95_crore"] is None
+        assert d_def["pcar_95_crore"] > 0
 
         # Explicit SCENARIO mode
         resp = self.client.post("/api/v1/calculate-pcar", json={
@@ -504,10 +503,10 @@ class TestPipelineRegression:
         assert mc["n_samples"] == 5000
         assert mc["mean_drop"] > 0
 
-        # Step 5: PCaR (explicit SCENARIO mode for regression comparison; default is UNAVAILABLE)
+        # Step 5: PCaR (default is PROBABILISTIC_PUBLIC_ESTIMATE without BOM)
         default_pcar = calculate_pcar(mc, company_name="Maruti Suzuki")
-        assert default_pcar["pcar_mode"] == "UNAVAILABLE"
-        assert default_pcar["pcar_95_crore"] is None
+        assert default_pcar["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
+        assert default_pcar["pcar_95_crore"] > 0
 
         macro_pcar = calculate_pcar(
             mc,

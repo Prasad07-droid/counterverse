@@ -37,11 +37,10 @@ def test_auto_sector_share_configured_with_source():
 def test_base_spend_equals_formula_with_auto_share():
     probs = simulate_causal_impact({"is_disruption": True, "severity": 3, "duration_days": 90})
     mc = run_monte_carlo(probs, n_samples=10000, random_seed=42)
-    # Default mode is UNAVAILABLE for top-down Comtrade allocation
+    # Default mode is PROBABILISTIC_PUBLIC_ESTIMATE without BOM
     default_maruti = calculate_pcar(mc, company_name="Maruti Suzuki", random_seed=42)
-    assert default_maruti["pcar_mode"] == "UNAVAILABLE"
-    assert default_maruti["allocation_status"] == "MARUTI_SPECIFIC_ALLOCATION_UNAVAILABLE"
-    assert default_maruti["pcar_95_crore"] is None
+    assert default_maruti["pcar_mode"] == "PROBABILISTIC_PUBLIC_ESTIMATE"
+    assert default_maruti["pcar_95_crore"] > 0
 
     macro = calculate_pcar(
         mc,

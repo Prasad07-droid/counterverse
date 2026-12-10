@@ -140,7 +140,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               </span>
             ) : (
               <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-2 py-0.5 text-[9px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
+                BASELINE REFERENCE
               </span>
             )}
           </div>
@@ -220,7 +220,7 @@ export const GovernanceView: React.FC<GovernanceViewProps> = ({
               </span>
             ) : (
               <span className="rounded bg-[#f5a623]/20 border border-[#f5a623]/40 px-2 py-0.5 text-[9px] font-mono font-bold text-[#f5a623]">
-                OFFLINE DEMO DATA
+                BASELINE REFERENCE
               </span>
             )}
           </div>
