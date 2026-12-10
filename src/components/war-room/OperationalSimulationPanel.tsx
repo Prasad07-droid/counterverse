@@ -172,6 +172,62 @@ export const OperationalSimulationPanel: React.FC<OperationalSimulationPanelProp
       return;
     }
 
+    for (const c of components) {
+      if (!c.component_id.trim() || !c.component_name.trim()) {
+        setErrorMsg('Each component must have a non-empty ID and name.');
+        return;
+      }
+      const stock = Number(c.opening_inventory_units);
+      const demand = Number(c.daily_demand_units);
+      const supply = Number(c.baseline_daily_supply_units);
+      const share = Number(c.affected_supply_share);
+      if (!Number.isFinite(stock) || stock < 0) {
+        setErrorMsg(`${c.component_id}: Opening stock must be >= 0.`);
+        return;
+      }
+      if (!Number.isFinite(demand) || demand < 0) {
+        setErrorMsg(`${c.component_id}: Daily demand must be >= 0.`);
+        return;
+      }
+      if (!Number.isFinite(supply) || supply < 0) {
+        setErrorMsg(`${c.component_id}: Baseline daily supply must be >= 0.`);
+        return;
+      }
+      if (!Number.isFinite(share) || share < 0 || share > 1) {
+        setErrorMsg(`${c.component_id}: Affected share must be a fraction between 0 and 1 (e.g. 0.80, not 80).`);
+        return;
+      }
+      if (c.unit_cost_inr.trim() !== '' && (!Number.isFinite(Number(c.unit_cost_inr)) || Number(c.unit_cost_inr) < 0)) {
+        setErrorMsg(`${c.component_id}: Unit cost (INR) must be >= 0.`);
+        return;
+      }
+    }
+
+    if (enableAlternative) {
+      if (altSpareCapacity.trim() !== '' && (!Number.isFinite(Number(altSpareCapacity)) || Number(altSpareCapacity) < 0)) {
+        setErrorMsg('Alternative supplier spare capacity must be >= 0.');
+        return;
+      }
+      const reqUnits = Number(altRequestedUnits);
+      const leadDays = Number(altLeadTimeDays);
+      if (!Number.isFinite(reqUnits) || reqUnits < 0) {
+        setErrorMsg('Requested daily alternative units must be >= 0.');
+        return;
+      }
+      if (!Number.isInteger(leadDays) || leadDays < 0 || leadDays > 60) {
+        setErrorMsg('Alternative lead time must be an integer between 0 and 60 days.');
+        return;
+      }
+    }
+
+    if (enableBom) {
+      const plannedVeh = Number(plannedDailyVehicles);
+      if (!Number.isFinite(plannedVeh) || plannedVeh < 1) {
+        setErrorMsg('Planned daily vehicles must be >= 1 when BOM mode is enabled.');
+        return;
+      }
+    }
+
     const payloadComponents = components.map((c) => ({
       component_id: c.component_id.trim(),
       component_name: c.component_name.trim(),
@@ -257,17 +313,22 @@ export const OperationalSimulationPanel: React.FC<OperationalSimulationPanelProp
 
     if (isLiveApiConfigured()) {
       const res = await postSimulateOperations(payload);
-      if (res.ok) {
-        resultData = res.data;
-      } else if (res.status === 400 || res.status === 422) {
+      if (!res.ok) {
         setIsLoading(false);
+        setSimResult(null);
         setErrorMsg(res.error);
         return;
       }
-    }
-
-    if (!resultData) {
-      resultData = simulateOperationsLocal(payload);
+      resultData = res.data;
+    } else {
+      try {
+        resultData = simulateOperationsLocal(payload);
+      } catch (err: any) {
+        setIsLoading(false);
+        setSimResult(null);
+        setErrorMsg(err?.message || 'Invalid operational simulation inputs.');
+        return;
+      }
     }
 
     setIsLoading(false);

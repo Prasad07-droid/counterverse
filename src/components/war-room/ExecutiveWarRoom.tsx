@@ -89,13 +89,17 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
   const [showScrapedDrawer, setShowScrapedDrawer] = useState<boolean>(false);
   const [scrapeNotification, setScrapeNotification] = useState<string | null>(null);
 
-  // Dynamically scaled PCaR values based on selected OEM
+  // Dynamically scaled PCaR values based on latest successful analysis
   const [p95DropPct, setP95DropPct] = useState<number>(() => {
     return latestAnalysisResult?.simulation?.mc_stats?.p95_drop ?? 41.3;
   });
   const [meanDropPct, setMeanDropPct] = useState<number>(() => {
     return latestAnalysisResult?.simulation?.mc_stats?.mean_drop ?? 29.0;
   });
+
+  useEffect(() => {
+    setReportUrl(null);
+  }, [selectedOEM.id, selectedHsCode]);
 
   // Shared portfolio Monte Carlo selector (identical to FinancialExposureView defaults for selectedOEM)
   const portfolioMC = React.useMemo(
@@ -142,6 +146,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
     setIncidentText(sample.text);
     setActiveVector(sample.vector);
     setAnalysisStatus('idle');
+    setReportUrl(null);
   };
 
   const handleScrapeLiveWeb = async () => {
@@ -266,6 +271,9 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
 
   const handleRunAnalysis = async () => {
     if (!incidentText.trim()) {
+      setHasAnalyzed(false);
+      setActiveAnalysis(null);
+      setReportUrl(null);
       setAnalysisStatus('error');
       setStatusMessage('Input text cannot be empty. Please enter disruption event intelligence.');
       return;
@@ -273,6 +281,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
 
     setIsAnalyzing(true);
     setAnalysisStatus('idle');
+    setReportUrl(null);
 
     if (isLiveApiConfigured()) {
       try {
@@ -449,7 +458,12 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           <div className="mt-3">
             <h3 className="text-sm font-semibold text-[#f7f7f7]">8 Nodes · 9 Conduits</h3>
             <p className="mt-1 text-xs text-[#a5a5a5]">
-              BFS Propagation: <strong className="text-[#00df8f]">Active Starvation</strong>
+              BFS Propagation:{' '}
+              <strong className={hasAnalyzed && analysisStatus === 'success' ? 'text-[#00df8f]' : 'text-[#a5a5a5]'}>
+                {hasAnalyzed && analysisStatus === 'success' ? 'Active Starvation' : 'Standby'}
+              </strong>
+              {' · '}
+              <span className="text-[10px] text-[#777777]">30-Node GraphRAG</span>
             </p>
           </div>
         </div>
@@ -462,7 +476,9 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
           </div>
           <div className="mt-3">
             <h3 className="text-sm font-semibold text-[#f7f7f7] font-mono">
-              {meanDropPct}% Mean · {p95DropPct}% P95
+              {hasAnalyzed && analysisStatus === 'success'
+                ? `${meanDropPct}% Mean · ${p95DropPct}% P95`
+                : 'Standby — Run Analysis'}
             </h3>
             <p className="mt-1 text-xs text-[#a5a5a5]">
               Assembly Curtailment Probability
@@ -1062,6 +1078,9 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
             <p className="text-[11px] text-[#a5a5a5]">
               {HS_TRADE_BASELINES[selectedHsCode].label} · {HS_TRADE_BASELINES[selectedHsCode].source} ({HS_TRADE_BASELINES[selectedHsCode].period}) · Evaluated independently without summing across HS stages.
             </p>
+            <p className="text-[10px] text-[#777777] mt-0.5">
+              Accounting Boundary: Modeled procurement exposure (excludes line-stop lost revenue, carrying cost, and FX hedging). Public-data probabilistic proxy — not verified OEM procurement spend.
+            </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {(['8542', '8541', '8112'] as const).map((code) => (
@@ -1135,6 +1154,7 @@ export const ExecutiveWarRoom: React.FC<ExecutiveWarRoomProps> = ({
         ) : (
           <AnalystModeView
             selectedOEM={selectedOEM}
+            selectedHsCode={selectedHsCode}
             incidentText={incidentText}
             activeVector={activeVector}
             activeAnalysis={activeAnalysis}

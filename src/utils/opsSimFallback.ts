@@ -5,10 +5,32 @@
  */
 
 export function simulateOperationsLocal(payload: Record<string, any>): Record<string, any> {
-  const horizonDays = Math.max(1, Math.min(60, Number(payload.horizon_days || 30)));
-  const disruptionDays = Math.max(0, Math.min(horizonDays, Number(payload.disruption_duration_days || 0)));
-  const supplyReductionPct = Math.max(0, Math.min(100, Number(payload.supply_reduction_pct || 0)));
+  const horizonDays = Number(payload.horizon_days);
+  const disruptionDays = Number(payload.disruption_duration_days);
+  const supplyReductionPct = Number(payload.supply_reduction_pct);
+  if (!Number.isInteger(horizonDays) || horizonDays < 1 || horizonDays > 60) {
+    throw new Error('horizon_days must be an integer between 1 and 60.');
+  }
+  if (!Number.isInteger(disruptionDays) || disruptionDays < 0 || disruptionDays > horizonDays) {
+    throw new Error('disruption_duration_days must be an integer between 0 and horizon_days.');
+  }
+  if (!Number.isFinite(supplyReductionPct) || supplyReductionPct < 0 || supplyReductionPct > 100) {
+    throw new Error('supply_reduction_pct must be between 0 and 100.');
+  }
   const components: any[] = Array.isArray(payload.components) ? payload.components : [];
+  if (components.length === 0) {
+    throw new Error('At least one component is required.');
+  }
+  for (const comp of components) {
+    const stock = Number(comp.opening_inventory_units);
+    const demand = Number(comp.daily_demand_units);
+    const supply = Number(comp.baseline_daily_supply_units);
+    const share = Number(comp.affected_supply_share);
+    if (!Number.isFinite(stock) || stock < 0) throw new Error(`${comp.component_id}: opening_inventory_units must be >= 0.`);
+    if (!Number.isFinite(demand) || demand < 0) throw new Error(`${comp.component_id}: daily_demand_units must be >= 0.`);
+    if (!Number.isFinite(supply) || supply < 0) throw new Error(`${comp.component_id}: baseline_daily_supply_units must be >= 0.`);
+    if (!Number.isFinite(share) || share < 0 || share > 1) throw new Error(`${comp.component_id}: affected_supply_share must be between 0 and 1.`);
+  }
   const altSuppliers: any[] = Array.isArray(payload.alternative_suppliers) ? payload.alternative_suppliers : [];
   const altAllocations: any[] = Array.isArray(payload.alternative_allocations) ? payload.alternative_allocations : [];
   const bom = payload.vehicle_program_bom || null;

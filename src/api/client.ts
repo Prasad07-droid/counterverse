@@ -297,6 +297,12 @@ export async function getDecisionEvents(): Promise<any | null> {
   });
 }
 
+export async function getDecisionEventsStrict(): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/decision/events', {
+    method: 'GET',
+  });
+}
+
 /**
  * Call POST /api/v1/decision/action to execute workflow action (acknowledge, assign, comment, resolve).
  */
@@ -307,6 +313,18 @@ export async function postDecisionAction(payload: {
   notes?: string;
 }): Promise<any | null> {
   return fetchWithTimeout<any>('/api/v1/decision/action', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function postDecisionActionStrict(payload: {
+  event_id: string;
+  action: 'acknowledge' | 'assign' | 'comment' | 'resolve';
+  officer: string;
+  notes?: string;
+}): Promise<ApiResult<any>> {
+  return fetchStrict<any>('/api/v1/decision/action', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

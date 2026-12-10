@@ -65,7 +65,7 @@ export const FinancialExposureView: React.FC<FinancialExposureViewProps> = ({
         risk_score: 0.65,
         mc_samples: sampleSize,
         risk_state: 'unconfirmed_standalone_scenario',
-        calculation_mode: scenarioModeEnabled ? 'SCENARIO' : 'UNAVAILABLE',
+        calculation_mode: scenarioModeEnabled ? 'SCENARIO' : 'PROBABILISTIC_PUBLIC_ESTIMATE',
       } as any);
       if (res) {
         setBackendPcar(res);

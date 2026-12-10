@@ -18,9 +18,12 @@ import {
 import { OEMProfile } from '../../types';
 import { formatCurrencyValue } from '../../utils/formatters';
 import { MACRO_BASELINE_CRORE, EXPOSURE_INDEX_FACTORS } from '../../data/mockData';
+import { HsCodeKey } from '../../utils/probabilisticOemPcar';
+import { buildReproducibilityBundle } from '../../utils/reproducibilityBundle';
 
 interface AnalystModeViewProps {
   selectedOEM: OEMProfile;
+  selectedHsCode?: HsCodeKey;
   incidentText: string;
   activeVector: string;
   activeAnalysis: any;
@@ -32,6 +35,7 @@ interface AnalystModeViewProps {
 
 export const AnalystModeView: React.FC<AnalystModeViewProps> = ({
   selectedOEM,
+  selectedHsCode = '8542',
   incidentText,
   activeVector,
   activeAnalysis,
@@ -72,81 +76,27 @@ export const AnalystModeView: React.FC<AnalystModeViewProps> = ({
   };
 
   const timestamp = activeAnalysis?.timestamp || new Date().toISOString();
-  const sourceName = activeAnalysis?.isOffline ? 'Offline DAG Benchmark Model' : 'Live Extraction API (Qwen2.5 / Fast Heuristic)';
+  const sourceName = activeAnalysis?.isOffline ? 'Local Analytical Engine' : 'Live Extraction API (Qwen2.5 / Fast Heuristic)';
 
   // Handle Reproducibility Bundle JSON Export
   const handleExportReproducibilityBundle = () => {
-    const bundle = {
-      reproducibility_version: '2.0.0',
-      exported_at_utc: new Date().toISOString(),
-      architecture_standard: 'AlMahri et al. (2026) adapted Causal DAG',
-      model_metadata: {
-        engine: 'Causal AI and Small Language Models for Supply Chain Disruption Forecasting and Procurement Cost at Risk Estimation for Indian Automotive Component Sourcing Causal DAG Engine v2.0.0',
-        graph_integrity_hash: '31f67108669b9208',
-        graph_nodes: 30,
-        graph_edges: 69,
-        deterministic_risk_version: '2.0.0',
-        mc_engine: 'NumPy RandomState Isolated PRNG',
-      },
-      source_intelligence: {
-        headline: incidentText,
-        stress_vector: activeVector,
-        ingested_source: sourceName,
-        ingestion_timestamp: timestamp,
-        is_offline_demo: Boolean(activeAnalysis?.isOffline),
-      },
-      extracted_fields: signal,
-      grounding_match: activeAnalysis?.grounding || {
-        status: 'grounded',
-        canonical_lookup: 'Verified against NetworkX Graph',
-        review_state: 'APPROVED',
-      },
-      deterministic_scoring: {
-        formula: 'Structural Score = 0.35 × EB + 0.25 × DR + 0.20 × DC + 0.10 × TC + 0.10 × ED',
-        weights: {
-          exposure_breadth: 0.35,
-          dependency_ratio: 0.25,
-          downstream_criticality: 0.20,
-          tier1_centrality: 0.10,
-          ecosystem_density: 0.10,
-        },
-        calculated_risk_score: simulation.risk_score,
-        risk_band: simulation.risk_label,
-        factor_breakdown: activeAnalysis?.factor_breakdown || simulation.factor_breakdown,
-      },
-      stochastic_simulation: {
-        mc_samples: simulation.mc_stats?.n_samples || 10000,
-        random_seed: simulation.simulation_config?.random_seed || 42,
-        mean_drop_pct: simulation.mc_stats?.mean_drop || meanDropPct,
-        p95_drop_pct: simulation.mc_stats?.p95_drop || p95DropPct,
-        p99_drop_pct: simulation.mc_stats?.p99_drop || 48.7,
-      },
-      pcar_financial_quantification: {
-        target_oem: selectedOEM.name,
-        allocation_status: selectedOEM.allocationStatus || 'OEM_SPECIFIC_ALLOCATION_UNAVAILABLE',
-        market_share_pct: selectedOEM.marketSharePct,
-        dependency_ratio_pct: selectedOEM.dependencyRatioPct,
-        allocated_baseline_crore: selectedOEM.allocatedBaselineCr,
-        macro_baseline_crore: MACRO_BASELINE_CRORE,
-        macro_baseline_label: 'INDIA_WIDE_IMPORT_EXPOSURE',
-        formula: 'Exposed_Spend x (P95_Drop/100) x 2.05 | Mean: Exposed_Spend x (Mean_Drop/100) x 2.05 (Scenario / Custom BOM only)',
-        pcar_95_crore: currentP95PCaR,
-        mean_loss_crore: currentMeanLoss,
-        fx_rates: {
-          USD_INR: 83.5,
-          EUR_INR: 91.2,
-          vintage: 'October 2024 Audited Baseline',
-        },
-      },
-      csco_directive: simulation.csco_directive,
-      governance_policy: 'Never auto-execute purchases or supplier changes; recommendations need human approval.',
-    };
+    const bundle = buildReproducibilityBundle({
+      selectedOEM,
+      selectedHsCode,
+      incidentText,
+      activeVector,
+      activeAnalysis,
+      meanDropPct,
+      p95DropPct,
+      currentP95PCaR,
+      currentMeanLoss,
+    });
 
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `counterverse_reproducibility_bundle_${selectedOEM.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now()}.json`;
+    a.download = `reproducibility_bundle_${selectedOEM.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_hs${selectedHsCode}_${Date.now()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

@@ -21,7 +21,17 @@ import { OEMProfile, DecisionQueueEvent, DecisionAuditItem } from '../../types';
 import { MACRO_BASELINE_CRORE, OEM_PROFILES } from '../../data/mockData';
 import { formatCurrencyValue } from '../../utils/formatters';
 import { computePcarChain, SPOT_PREMIUM_MEAN } from '../../utils/pcarMath';
-import { getDecisionEvents, postDecisionAction } from '../../api/client';
+import { estimateOemProbabilisticFinancials } from '../../utils/probabilisticOemPcar';
+import {
+  getDecisionEventsStrict,
+  postDecisionActionStrict,
+  isLiveApiConfigured,
+} from '../../api/client';
+import {
+  AuditPersistenceState,
+  executeDecisionActionWithPersistence,
+  getAuditPersistenceLabel,
+} from '../../utils/decisionPersistence';
 
 interface DecisionModeViewProps {
   selectedOEM: OEMProfile;
@@ -136,33 +146,74 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
   const [commentText, setCommentText] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [auditPersistenceState, setAuditPersistenceState] = useState<AuditPersistenceState>(() =>
+    isLiveApiConfigured() ? 'backend_unconfirmed' : 'local_only'
+  );
 
   // Load events from backend if available
   useEffect(() => {
     let isMounted = true;
-    getDecisionEvents().then((res) => {
-      if (isMounted && res && res.events && res.events.length > 0) {
-        setEvents(res.events);
-      }
-    }).catch(() => {});
-    return () => { isMounted = false; };
+    if (!isLiveApiConfigured()) {
+      setAuditPersistenceState('local_only');
+      return;
+    }
+    getDecisionEventsStrict()
+      .then((res) => {
+        if (!isMounted) return;
+        if (res.ok && res.data && Array.isArray(res.data.events) && res.data.events.length > 0) {
+          setEvents(res.data.events);
+          setAuditPersistenceState('backend_unconfirmed');
+        } else if (!res.ok) {
+          setAuditPersistenceState('backend_unavailable');
+        }
+      })
+      .catch(() => {
+        if (isMounted) setAuditPersistenceState('backend_unavailable');
+      });
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const activeEvent = events.find((e) => e.id === selectedEventId) || events[0];
 
   const handleAction = async (action: 'acknowledge' | 'assign' | 'comment' | 'resolve', notes?: string) => {
     if (!activeEvent) return;
+    if (action === 'comment') {
+      const trimmed = commentText.trim();
+      if (!trimmed) {
+        setActionFeedback('Comment cannot be empty or whitespace-only.');
+        return;
+      }
+      const lastAudit = activeEvent.audit_trail?.[activeEvent.audit_trail.length - 1];
+      if (lastAudit && lastAudit.action === 'comment' && (lastAudit.notes || '').trim() === trimmed) {
+        setActionFeedback('Duplicate consecutive comment ignored.');
+        return;
+      }
+    }
+    if (action === 'resolve' && activeEvent.status === 'PENDING') {
+      setActionFeedback('Acknowledge or assign the threat before resolving.');
+      return;
+    }
+    if (action === 'acknowledge' && activeEvent.status !== 'PENDING') return;
+    if (action === 'assign' && (activeEvent.status === 'IN_REVIEW' || activeEvent.status === 'RESOLVED')) return;
+    if (action === 'resolve' && activeEvent.status === 'RESOLVED') return;
+
     setIsSubmitting(true);
     setActionFeedback(null);
     try {
-      const res = await postDecisionAction({
-        event_id: activeEvent.id,
-        action,
-        officer: officerName,
-        notes: notes || commentText || undefined,
-      });
+      const outcome = await executeDecisionActionWithPersistence(isLiveApiConfigured(), () =>
+        postDecisionActionStrict({
+          event_id: activeEvent.id,
+          action,
+          officer: officerName,
+          notes: notes || commentText || undefined,
+        })
+      );
+      setAuditPersistenceState(outcome.persistenceState);
 
-      if (res && res.success) {
+      if (outcome.persistedInBackend && outcome.data) {
+        const res = outcome.data;
         setEvents((prev) =>
           prev.map((evt) => {
             if (evt.id === activeEvent.id) {
@@ -176,16 +227,16 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
             return evt;
           })
         );
-        setActionFeedback(`✅ Action "${action}" recorded with audit timestamp.`);
+        setActionFeedback(`Action "${action}" accepted by backend and recorded with audit timestamp.`);
         if (action === 'comment') setCommentText('');
       } else {
-        // Fallback local update
+        // Local session update only (never claim backend persistence)
         const now = new Date().toISOString();
         const updatedAudit: DecisionAuditItem = {
           action,
           actor: officerName,
           timestamp: now,
-          notes: notes || commentText || `Action ${action} executed locally.`,
+          notes: notes || commentText || `Action ${action} executed in local session.`,
         };
         setEvents((prev) =>
           prev.map((evt) => {
@@ -200,11 +251,16 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
             return evt;
           })
         );
-        setActionFeedback(`✅ Action "${action}" recorded (offline local audit).`);
+        setActionFeedback(
+          outcome.persistenceState === 'backend_unavailable'
+            ? `Backend unavailable (${outcome.errorDetail || 'request failed'}) — "${action}" recorded in local session only.`
+            : `Action "${action}" recorded in local session only (resets on refresh).`
+        );
         if (action === 'comment') setCommentText('');
       }
     } catch {
-      setActionFeedback(`⚠️ Action logged locally.`);
+      setAuditPersistenceState(isLiveApiConfigured() ? 'backend_unavailable' : 'local_only');
+      setActionFeedback(`Action logged in local session only.`);
     } finally {
       setIsSubmitting(false);
     }
@@ -308,6 +364,7 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                     {(() => {
                       const evtOem =
                         Object.values(OEM_PROFILES).find((o) => o.name === evt.oem) || selectedOEM;
+                      const estPcar = estimateOemProbabilisticFinancials(evtOem.id, '8542', 14, 0.65);
                       const evtPcar = evtOem.allocatedBaselineCr != null
                         ? formatCurrencyValue(
                             Math.round(
@@ -322,16 +379,16 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                             ),
                             'INR'
                           )
-                        : 'UNAVAILABLE — procurement/BOM evidence required';
+                        : formatCurrencyValue(Math.round(estPcar.pcar95Cr), 'INR');
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#94a3b8]">
                           <span>
-                            Portfolio 95% PCaR:{' '}
-                            <strong className="font-mono text-[#f5a623]">
+                            Probabilistic 95% PCaR (HS 8542, 14d):{' '}
+                            <strong className="font-mono text-[#00c8ff]">
                               {evtPcar}
                             </strong>
                           </span>
-                          <span>Queue = event-scenario exposure; OEM-specific PCaR requires BOM/procurement evidence.</span>
+                          <span>Queue = event-scenario exposure; Probabilistic PCaR = trade-based OEM estimate (not verified BOM).</span>
                         </div>
                       );
                     })()}
@@ -466,9 +523,22 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
 
               {/* Officer Action Bar */}
               <div className="rounded-lg border border-[#1f1f1f] bg-[#0c0c0c] p-4 space-y-3">
-                <span className="text-[10px] font-bold tracking-wider text-[#666666] uppercase block">
-                  OFFICER WORKFLOW EXECUTION
-                </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold tracking-wider text-[#666666] uppercase">
+                    OFFICER WORKFLOW EXECUTION
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono ${
+                      auditPersistenceState === 'backend_confirmed'
+                        ? 'text-[#00df8f]'
+                        : auditPersistenceState === 'backend_unavailable'
+                        ? 'text-[#f5a623]'
+                        : 'text-[#94a3b8]'
+                    }`}
+                  >
+                    {getAuditPersistenceLabel(auditPersistenceState)}
+                  </span>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
@@ -484,7 +554,7 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleAction('assign', 'Semiconductor Procurement Desk')}
-                    disabled={isSubmitting || activeEvent.status === 'RESOLVED'}
+                    disabled={isSubmitting || activeEvent.status === 'IN_REVIEW' || activeEvent.status === 'RESOLVED'}
                     className="flex items-center justify-center gap-1.5 rounded border border-[#f5a623]/40 bg-[#f5a623]/10 py-2 px-3 text-xs font-bold text-[#f5a623] hover:bg-[#f5a623]/20 transition disabled:opacity-40 cursor-pointer"
                   >
                     <Clock className="h-3.5 w-3.5" />
@@ -494,7 +564,7 @@ export const DecisionModeView: React.FC<DecisionModeViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleAction('resolve', 'Approved PO & Dual-Source Contract')}
-                    disabled={isSubmitting || activeEvent.status === 'RESOLVED'}
+                    disabled={isSubmitting || activeEvent.status === 'PENDING' || activeEvent.status === 'RESOLVED'}
                     className="flex items-center justify-center gap-1.5 rounded border border-[#00df8f]/40 bg-[#00df8f]/10 py-2 px-3 text-xs font-bold text-[#00df8f] hover:bg-[#00df8f]/20 transition disabled:opacity-40 cursor-pointer"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />

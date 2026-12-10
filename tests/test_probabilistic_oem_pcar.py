@@ -68,3 +68,45 @@ def test_trade_exposure_and_oem_estimates_api_endpoints():
 def test_grounding_graph_hash_preserved():
     G = get_grounding_graph()
     assert _compute_graph_hash(G) == "31f67108669b9208"
+
+
+def test_module_f_boundary_validation_regression():
+    client = TestClient(app)
+
+    def _post(overrides):
+        base = {
+            "horizon_days": 30,
+            "disruption_duration_days": 14,
+            "supply_reduction_pct": 60,
+            "components": [
+                {
+                    "component_id": "IC-8542",
+                    "component_name": "MCU",
+                    "opening_inventory_units": 2400,
+                    "daily_demand_units": 400,
+                    "baseline_daily_supply_units": 400,
+                    "affected_supply_share": 0.80,
+                    "initial_in_transit_shipments": [],
+                    "unit_cost_inr": 1850,
+                    "unit_cost_verified": True,
+                }
+            ],
+            "alternative_suppliers": [],
+            "alternative_allocations": [],
+        }
+        base.update(overrides)
+        return client.post("/api/v1/simulate-operations", json=base)
+
+    assert _post({"horizon_days": 1, "disruption_duration_days": 0}).status_code == 200
+    assert _post({"horizon_days": 60, "disruption_duration_days": 60}).status_code == 200
+    assert _post({"horizon_days": 0, "disruption_duration_days": 0}).status_code == 422
+    assert _post({"horizon_days": 10, "disruption_duration_days": 15}).status_code == 422
+    assert _post({"supply_reduction_pct": 100.1}).status_code == 422
+    assert _post({"components": [{"component_id": "IC-8542", "component_name": "MCU", "opening_inventory_units": 100, "daily_demand_units": 10, "baseline_daily_supply_units": 10, "affected_supply_share": 80}]}).status_code == 422
+    assert _post({"components": [{"component_id": "IC-8542", "component_name": "MCU", "opening_inventory_units": -5, "daily_demand_units": 10, "baseline_daily_supply_units": 10, "affected_supply_share": 0.5}]}).status_code == 422
+
+
+def test_empty_headline_rejected_by_signal_endpoint():
+    client = TestClient(app)
+    r = client.post("/api/v1/signal", json={"headline": "   ", "engine": "fast"})
+    assert r.status_code in (400, 422)

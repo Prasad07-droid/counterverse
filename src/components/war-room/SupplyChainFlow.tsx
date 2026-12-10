@@ -108,7 +108,7 @@ export const SupplyChainFlow: React.FC<SupplyChainFlowProps> = ({ disruptedChoke
             </span>
           </div>
           <p className="mt-0.5 text-xs text-[#a5a5a5]">
-            Illustrative Material &amp; Component Flow Topology (8-node / 9-edge static demo)
+            Illustrative Material &amp; Component Flow Topology (8-node / 9-edge visual)
           </p>
         </div>
 
