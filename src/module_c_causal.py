@@ -27,7 +27,7 @@ Thresholds (Section 3.2.5 & 3.2.6):
 
 import time
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
